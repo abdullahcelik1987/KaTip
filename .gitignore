@@ -1,0 +1,25 @@
+# Taşınabilir çalışma zamanı ve büyük çevrimdışı modeller (GitHub 100 MB sınırı)
+python/
+models/
+extensions/
+tools/
+
+# Kişisel toplantı verileri, veritabanı, yedekler, ayarlar ve loglar (ASLA yüklenmemeli)
+data/
+*.duckdb
+*.duckdb.wal
+*.log
+*.tmp
+*.parquet
+*.csv
+
+# Makineye özel Windows kısayolu
+KaTip.lnk
+
+# Python & test önbellekleri
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+.env

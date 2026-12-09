@@ -1,0 +1,2235 @@
+/* Lokal Toplantı Asistanı — Vanilla JS SPA (CDN'siz) */
+(() => {
+  "use strict";
+
+  const $ = (id) => document.getElementById(id);
+  const esc = (s) =>
+    String(s ?? "")
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+
+  const ic = (name, cls = "ic-sm") => `<svg class="ic ${cls}"><use href="#ic-${name}"/></svg>`;
+
+  const AVATAR_GRADIENTS = [
+    "linear-gradient(135deg,#3b82f6,#6366f1)",
+    "linear-gradient(135deg,#8b5cf6,#ec4899)",
+    "linear-gradient(135deg,#06b6d4,#3b82f6)",
+    "linear-gradient(135deg,#10b981,#059669)",
+    "linear-gradient(135deg,#f59e0b,#ef4444)",
+    "linear-gradient(135deg,#6366f1,#14b8a6)",
+  ];
+
+  function avatarHtml(name, large = false) {
+    const clean = String(name || "?").trim();
+    const parts = clean.split(/\s+/).filter(Boolean);
+    const initials = ((parts[0]?.[0] || "") + (parts[1]?.[0] || parts[0]?.[1] || "")).toUpperCase() || "?";
+    let hash = 0;
+    for (let i = 0; i < clean.length; i++) hash = (hash * 31 + clean.charCodeAt(i)) | 0;
+    const bg = AVATAR_GRADIENTS[Math.abs(hash) % AVATAR_GRADIENTS.length];
+    return `<span class="avatar ${large ? "avatar-lg" : ""}" style="background:${bg}">${esc(initials)}</span>`;
+  }
+
+  function emptyStateHtml(iconName, title, subtitle) {
+    return `<div class="empty-state">
+      <div class="empty-illus">${ic(iconName, "ic-xl")}</div>
+      <strong>${esc(title)}</strong>
+      ${subtitle ? `<span class="small muted">${esc(subtitle)}</span>` : ""}
+    </div>`;
+  }
+
+  const state = {
+    config: null,
+    profiles: {},
+    defaultConsent: "",
+    models: [],
+    devices: { mics: [], loopbacks: [] },
+    meetingType: "GENERAL",
+    captureMode: "teams_rtt",
+    sessionState: "idle",
+    report: null,
+    reportLoadedForUuid: null,
+    selectedTodoIds: new Set(),
+    adoOverrideIds: null,
+    adoScopeText: "",
+    todos: [],
+    memoryView: "meetings",
+    expandedYears: new Set(),
+    expandedMonths: new Set(),
+    treeInitialized: false,
+    selectedTag: "",
+    selectedMeetingId: null,
+    selectedPersonaId: null,
+    personaTimelineFilter: "all",
+    personasCache: [],
+    selectedParticipants: new Set(),
+    extraParticipants: [],
+    detectedSpeakers: [],
+    speakerMapping: {},
+    glossaryTerms: [],
+    editingLlmId: null,
+    ws: null,
+    pollTimer: null,
+    draftSaveTimer: null,
+    searchTimer: null,
+  };
+
+  // ============================================================ API & Toast
+  async function api(url, opts = {}) {
+    const init = { method: opts.method || "GET", headers: {} };
+    if (opts.body instanceof FormData) {
+      init.body = opts.body;
+    } else if (opts.body !== undefined) {
+      init.headers["Content-Type"] = "application/json";
+      init.body = JSON.stringify(opts.body);
+    }
+    const res = await fetch(url, init);
+    if (opts.raw) {
+      if (!res.ok) {
+        let msg = `Hata (${res.status})`;
+        try {
+          const j = await res.json();
+          if (j.detail) msg = j.detail;
+        } catch {}
+        throw new Error(msg);
+      }
+      return res;
+    }
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.detail || `İstek başarısız (${res.status})`);
+    return data;
+  }
+
+  function toast(msg, kind = "info") {
+    const el = document.createElement("div");
+    el.className = `toast ${kind}`;
+    const icon = kind === "ok" ? "check-circle" : kind === "err" ? "alert" : "sparkles";
+    el.innerHTML = `${ic(icon)}<span>${esc(msg)}</span>`;
+    $("toastContainer").appendChild(el);
+    setTimeout(() => el.remove(), 3800);
+  }
+
+  async function copyText(text, btn, doneLabel = "Kopyalandı ✓") {
+    try {
+      await navigator.clipboard.writeText(text);
+    } catch {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    if (btn) {
+      const prev = btn.innerHTML;
+      btn.innerHTML = `${ic("check")} ${esc(doneLabel)}`;
+      setTimeout(() => { btn.innerHTML = prev; }, 1600);
+    } else {
+      toast("Panoya kopyalandı", "ok");
+    }
+  }
+
+  function fmtTime(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const h = String(Math.floor(s / 3600)).padStart(2, "0");
+    const m = String(Math.floor((s % 3600) / 60)).padStart(2, "0");
+    const r = String(s % 60).padStart(2, "0");
+    return `${h}:${m}:${r}`;
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return "";
+    return String(iso).slice(0, 16).replace("T", " ");
+  }
+
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = filename;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  function filenameFromResponse(res, fallback) {
+    const cd = res.headers.get("Content-Disposition") || "";
+    const m = cd.match(/filename="?([^"]+)"?/i);
+    return m ? m[1] : fallback;
+  }
+
+  // ============================================================ Navigation
+  function initTabs() {
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const tab = btn.dataset.tab;
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.toggle("active", b === btn));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.toggle("active", p.id === `tab-${tab}`));
+        if (tab === "memory") { loadMemory(); loadTodos(); }
+        if (tab === "personas") { loadPersonas(); }
+        if (tab === "settings") { loadConfig(); loadDevices(); loadBackups(); }
+      });
+    });
+
+    document.querySelectorAll("#memoryViewToggle button").forEach((btn) => {
+      btn.addEventListener("click", () => setMemoryView(btn.dataset.mview));
+    });
+
+    document.querySelectorAll("[data-close-modal]").forEach((btn) => {
+      btn.addEventListener("click", () => closeModal(btn.dataset.closeModal));
+    });
+    document.querySelectorAll(".modal-backdrop").forEach((bg) => {
+      bg.addEventListener("click", (e) => { if (e.target === bg) bg.classList.remove("open"); });
+    });
+  }
+
+  function setMemoryView(view) {
+    state.memoryView = view === "todos" ? "todos" : "meetings";
+    document.querySelectorAll("#memoryViewToggle button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mview === state.memoryView);
+    });
+    $("memoryMeetingsView").classList.toggle("hidden", state.memoryView !== "meetings");
+    $("memoryTodosView").classList.toggle("hidden", state.memoryView !== "todos");
+    $("memoryMeetingsBar").classList.toggle("hidden", state.memoryView !== "meetings");
+    $("memoryTodosBar").classList.toggle("hidden", state.memoryView !== "todos");
+    updateMemoryClearBtn();
+    if (state.memoryView === "todos") loadTodos();
+    else loadMemory();
+  }
+
+  function updateMemoryClearBtn() {
+    const hasSearch = Boolean(($("memorySearchInput")?.value || "").trim());
+    const hasFilter = hasSearch || Boolean(state.selectedTag)
+      || Boolean($("todoOwnerFilter")?.value) || Boolean($("todoAdoFilter")?.value);
+    $("btnMemoryClear")?.classList.toggle("hidden", !hasFilter);
+  }
+
+  function openModal(id) { $(id).classList.add("open"); }
+  function closeModal(id) { $(id).classList.remove("open"); }
+
+  function applyTheme(theme) {
+    const t = theme === "light" ? "light" : "dark";
+    document.documentElement.dataset.theme = t;
+    try { localStorage.setItem("ma_theme", t); } catch {}
+    const icon = $("themeToggleIcon");
+    const label = $("themeToggleLabel");
+    if (icon) icon.innerHTML = `<use href="#ic-${t === "dark" ? "sun" : "moon"}"/>`;
+    if (label) label.textContent = t === "dark" ? "Açık Mod" : "Koyu Mod";
+  }
+
+  // ============================================================ Config & Devices
+  async function loadConfig() {
+    const data = await api("/api/config");
+    state.config = data.config;
+    state.profiles = data.profiles || {};
+    state.defaultConsent = data.default_consent_text || "";
+    state.models = data.models || [];
+    applyTheme((state.config.ui && state.config.ui.theme) || "dark");
+
+    // Rıza kartı
+    $("consentTextInput").value = (state.config.consent_text || state.defaultConsent).slice(0, 3000);
+    autoResizeConsent();
+
+    // Kayıtlı LLM konfigürasyonları
+    const list = state.config.llm_configs || [];
+    const activeId = state.config.active_llm_id;
+    const activeItem = list.find((c) => c.id === activeId) || list[0];
+    const headerPill = $("activeLlmHeaderPill");
+    if (headerPill && activeItem) {
+      headerPill.textContent = `Aktif: ${activeItem.name}`;
+    }
+    renderLlmConfigsList();
+
+    const ado = state.config.ado || {};
+    $("cfgAdoArea").value = ado.area_path || "";
+    $("cfgAdoIteration").value = ado.iteration_path || "";
+    $("cfgAdoTags").value = ado.default_tags ?? "MeetingAssistant";
+    $("cfgAdoIncludeMeetingTags").checked = ado.include_meeting_tags !== false;
+    $("cfgAdoIncludeAssigned").checked = !!ado.include_assigned_to;
+
+    const aud = state.config.audio || {};
+    const mSel = $("cfgWhisperModel");
+    mSel.innerHTML = `<option value="">Otomatik (${esc(state.models[0] || "model yok")})</option>` +
+      state.models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
+    mSel.value = aud.whisper_model || "";
+    $("cfgAudioLang").value = aud.language || "tr";
+    $("cfgChunkSec").value = aud.chunk_seconds || 60;
+    $("cfgSaveTranscript").checked = aud.save_transcript !== false;
+    $("cfgEnableDiarization").checked = aud.enable_diarization !== false;
+    $("cfgUserName").value = state.config.user_name || "";
+    $("reviewSaveTranscript").checked = aud.save_transcript !== false;
+
+    state.glossaryTerms = (state.config.glossary || "")
+      .split(/[\n,]/)
+      .map((s) => s.trim())
+      .filter((s, i, arr) => s && arr.findIndex((x) => x.toLowerCase() === s.toLowerCase()) === i);
+    renderGlossaryChips();
+    setCaptureMode((aud && aud.default_capture_mode) || state.captureMode || "teams_rtt");
+    await refreshParticipantsPool();
+  }
+
+  const MODE_HINTS = {
+    teams_rtt: "Teams toplantısında RTT / Canlı Altyazı açıkken gerçek kişi adı + ekip bilgisi anlık okunur (0 CPU, 0 sn bekleme).",
+    teams_hybrid: "Konuşmacı adı Teams'ten alınır, yüksek kaliteli Türkçe metin lokal Whisper + Kurum Sözlüğü ile üretilir.",
+    audio_only: "Teams kapalıyken veya yüz yüze toplantılarda: ses RAM'de tutulur, bitince sherpa-onnx konuşmacıları ayırır ve sesi siler.",
+  };
+
+  function setCaptureMode(mode) {
+    state.captureMode = MODE_HINTS[mode] ? mode : "teams_rtt";
+    document.querySelectorAll("#captureModeToggle button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.mode === state.captureMode);
+    });
+    const usesTeams = state.captureMode === "teams_rtt" || state.captureMode === "teams_hybrid";
+    const usesAudio = state.captureMode === "teams_hybrid" || state.captureMode === "audio_only";
+    $("teamsStatusBox").classList.toggle("hidden", !usesTeams);
+    $("audioStatusPills").classList.toggle("hidden", !usesAudio);
+    if (!usesAudio) {
+      $("audioControlsWrap").classList.add("hidden");
+      $("btnToggleAudioDevices")?.setAttribute("aria-expanded", "false");
+    }
+    $("participantsBox").classList.toggle("hidden", state.captureMode !== "audio_only" || state.sessionState === "recording");
+    if (usesTeams && state.sessionState === "idle") checkTeamsStatus();
+  }
+
+  function setStudioFeedTab(tab) {
+    state.studioFeedTab = (tab === "paste" || tab === "audio") ? tab : "live";
+    document.querySelectorAll("#studioFeedToggle button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.feed === state.studioFeedTab);
+    });
+    const isLiveTab = state.studioFeedTab === "live";
+    $("liveSection").classList.toggle("hidden", !isLiveTab);
+    $("studioBookmarkBar").classList.toggle("hidden", !isLiveTab);
+    $("pasteTranscriptDetails").classList.toggle("hidden", state.studioFeedTab !== "paste");
+    $("audioUploadDetails").classList.toggle("hidden", state.studioFeedTab !== "audio");
+  }
+
+  function renderLiveEntries(entries, fallbackText) {
+    const box = $("liveTailBox");
+    if (!box) return;
+    if (entries && entries.length) {
+      box.innerHTML = entries.map((e) => `
+        <div class="live-line">
+          ${e.time ? `<span class="live-line-time">${esc(e.time)}</span>` : ""}
+          <div>
+            ${e.speaker ? `<span class="live-line-speaker">${esc(e.speaker)}:</span>` : ""}
+            <span class="live-line-text">${esc(e.text)}</span>
+          </div>
+        </div>`).join("");
+      box.scrollTop = box.scrollHeight;
+    } else if (fallbackText) {
+      box.innerHTML = `<div class="live-line"><span class="live-line-text">${esc(fallbackText)}</span></div>`;
+    } else {
+      box.innerHTML = `<div class="live-line"><span class="live-line-text dim">Konuşma bekleniyor...</span></div>`;
+    }
+  }
+
+  async function copyRichMinutes(htmlStr, mdStr, btn) {
+    try {
+      if (navigator.clipboard && window.ClipboardItem && htmlStr) {
+        const item = new ClipboardItem({
+          "text/html": new Blob([htmlStr], { type: "text/html" }),
+          "text/plain": new Blob([mdStr || ""], { type: "text/plain" }),
+        });
+        await navigator.clipboard.write([item]);
+        toast("E-posta / Teams formatında kopyalandı", "ok");
+        if (btn) {
+          const orig = btn.innerHTML;
+          btn.innerHTML = `${ic("check")} Kopyalandı`;
+          setTimeout(() => { btn.innerHTML = orig; }, 1400);
+        }
+        return;
+      }
+    } catch {}
+    copyText(mdStr || "", btn);
+  }
+
+  function downloadTextFile(content, filename, mime) {
+    downloadBlob(new Blob([content], { type: mime }), filename);
+  }
+
+  function isOverdue(dueDate, status) {
+    if (!dueDate || status === "CLOSED") return false;
+    const today = new Date().toISOString().slice(0, 10);
+    return String(dueDate).slice(0, 10) < today;
+  }
+
+  function prioPillHtml(prio) {
+    const p = prio || "Orta";
+    const cls = p === "Yüksek" ? "danger" : (p === "Düşük" ? "" : "warn");
+    return `<span class="pill ${cls}">${esc(p)}</span>`;
+  }
+
+  async function loadBackups() {
+    const box = $("backupsList");
+    if (!box) return;
+    try {
+      const data = await api("/api/backups");
+      const list = data.backups || [];
+      if (!list.length) {
+        box.innerHTML = `<div class="small dim">Henüz yedek alınmadı.</div>`;
+        return;
+      }
+      box.innerHTML = list.map((b) => `
+        <div class="editable-row" style="align-items:center; justify-content:space-between;">
+          <span class="mono small">${esc(b.filename)}</span>
+          <span class="small muted">${fmtDate(b.created_at)} · ${b.size_kb} KB</span>
+        </div>`).join("");
+    } catch {}
+  }
+
+  const LIVE_IDLE_HTML = `
+    <div class="live-empty-state">
+      <span class="live-empty-icon"><svg class="ic"><use href="#ic-wave"/></svg></span>
+      <div>
+        <div class="live-empty-title">Kayıt başladığında konuşmacılar ve metinler burada canlı akacak</div>
+        <div class="small dim">Kayıt sırasında önemli anları yukarıdaki kutudan veya <code>Ctrl+Shift+B</code> ile işaretleyebilirsiniz.</div>
+      </div>
+    </div>`;
+
+  async function checkTeamsStatus() {
+    const pill = $("teamsStatusPill");
+    const txt = $("teamsStatusText");
+    if (!pill || !txt) return;
+    try {
+      const s = await api("/api/teams/status");
+      if (s.available && s.captions_active) {
+        pill.textContent = "Teams RTT / Altyazı Aktif";
+        pill.className = "pill ok";
+        txt.textContent = s.window || "Teams toplantısı hazır";
+      } else if (s.available) {
+        pill.textContent = "Teams Açık (Altyazı Bekleniyor)";
+        pill.className = "pill warn";
+        txt.textContent = `${s.window || "Teams"} — Toplantıda RTT veya Canlı Altyazı'yı açın`;
+      } else {
+        pill.textContent = "Teams Bulunamadı";
+        pill.className = "pill";
+        txt.textContent = "Teams toplantısı açık değilse 'Yalnızca Ses' modunu seçebilirsiniz";
+      }
+    } catch {
+      pill.textContent = "Kontrol Edilemedi";
+      pill.className = "pill";
+    }
+  }
+
+  async function refreshParticipantsPool() {
+    try {
+      const data = await api("/api/personas");
+      state.personasCache = data.personas || [];
+    } catch {
+      state.personasCache = [];
+    }
+    const dl = $("personaDatalist");
+    if (dl) {
+      dl.innerHTML = allParticipantCandidates().map((n) => `<option value="${esc(n)}"></option>`).join("");
+    }
+    renderParticipantsPicker();
+  }
+
+  function allParticipantCandidates() {
+    const names = [];
+    for (const p of state.personasCache) {
+      if (p.full_name && !names.includes(p.full_name)) names.push(p.full_name);
+    }
+    for (const n of state.extraParticipants) {
+      if (n && !names.includes(n)) names.push(n);
+    }
+    return names;
+  }
+
+  function renderParticipantsPicker() {
+    const box = $("participantsChips");
+    if (!box) return;
+    const candidates = allParticipantCandidates();
+    if (!candidates.length) {
+      box.innerHTML = `<span class="small dim">Henüz kayıtlı persona yok — aşağıdan isim yazıp Enter'a basabilirsiniz.</span>`;
+    } else {
+      box.innerHTML = candidates.map((name) => {
+        const active = state.selectedParticipants.has(name);
+        return `<span class="chip clickable ${active ? "active" : ""}" data-pick-part="${esc(name)}">${active ? ic("check") : ic("user")} ${esc(name)}</span>`;
+      }).join("");
+      box.querySelectorAll("[data-pick-part]").forEach((el) => {
+        el.onclick = () => {
+          if (state.sessionState === "recording") return;
+          const n = el.dataset.pickPart;
+          if (state.selectedParticipants.has(n)) state.selectedParticipants.delete(n);
+          else state.selectedParticipants.add(n);
+          renderParticipantsPicker();
+        };
+      });
+    }
+  }
+
+  async function loadDevices() {
+    try {
+      const d = await api("/api/audio/devices");
+      state.devices = d;
+      const micOpts = `<option value="">Windows Varsayılan Mikrofon</option>` +
+        (d.mics || []).map((m) => `<option value="${esc(m.name)}">${esc(m.name)}${m.is_default ? " (Varsayılan)" : ""}</option>`).join("");
+      const loopOpts = `<option value="">Windows Varsayılan Çıkış</option>` +
+        (d.loopbacks || []).map((m) => `<option value="${esc(m.name)}">${esc(m.name)}${m.is_default ? " (Varsayılan)" : ""}</option>`).join("");
+
+      for (const id of ["quickMicSelect", "cfgAudioMic"]) {
+        $(id).innerHTML = micOpts;
+        $(id).value = (d.selected && d.selected.mic) || "";
+      }
+      for (const id of ["quickLoopSelect", "cfgAudioLoop"]) {
+        $(id).innerHTML = loopOpts;
+        $(id).value = (d.selected && d.selected.loopback) || "";
+      }
+    } catch (e) {
+      toast(`Ses cihazları alınamadı: ${e.message}`, "err");
+    }
+  }
+
+  // ============================================================ WebSocket VU Meter
+  function connectWs() {
+    if (state.ws && (state.ws.readyState === WebSocket.OPEN || state.ws.readyState === WebSocket.CONNECTING)) return;
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const ws = new WebSocket(`${proto}://${location.host}/ws/audio-levels`);
+    state.ws = ws;
+    ws.onmessage = (ev) => {
+      try {
+        const d = JSON.parse(ev.data);
+        const micPct = Math.round((d.mic || 0) * 100);
+        const loopPct = Math.round((d.loopback || 0) * 100);
+        $("vuMicBar").style.width = `${micPct}%`;
+        $("vuMicVal").textContent = `${micPct}%`;
+        $("vuLoopBar").style.width = `${loopPct}%`;
+        $("vuLoopVal").textContent = `${loopPct}%`;
+        if ($("vuMicMiniBar")) $("vuMicMiniBar").style.width = `${micPct}%`;
+        if ($("vuMicMiniVal")) $("vuMicMiniVal").textContent = `${micPct}%`;
+        if ($("vuLoopMiniBar")) $("vuLoopMiniBar").style.width = `${loopPct}%`;
+        if ($("vuLoopMiniVal")) $("vuLoopMiniVal").textContent = `${loopPct}%`;
+        // Canlı waveform çubuklarını ses seviyesine göre hareketlendir
+        const bars = document.querySelectorAll("#waveBars span");
+        const energy = Math.max(d.mic || 0, d.loopback || 0);
+        const idleHeights = [10, 16, 24, 14, 30, 20, 28, 14, 22, 15, 10];
+        bars.forEach((bar, idx) => {
+          const factor = Math.sin((Date.now() / 160) + idx * 0.8) * 0.5 + 0.5;
+          const h = d.state === "recording"
+            ? Math.max(7, Math.round(7 + (energy * 28 + 6) * (0.35 + factor * 0.65)))
+            : (idleHeights[idx % idleHeights.length] || 12);
+          bar.style.height = `${Math.min(36, h)}px`;
+        });
+        if (d.state === "recording") {
+          $("timerDisplay").textContent = fmtTime(d.elapsed);
+          // Mikrofon mute (sessizlik) tespiti — yalnızca sesli modlarda ve duraklatılmamışken
+          const usesAudio = state.captureMode === "teams_hybrid" || state.captureMode === "audio_only";
+          if (usesAudio && !d.paused) {
+            if ((d.mic || 0) < 0.005) {
+              if (!state.micSilentSince) state.micSilentSince = Date.now();
+              if (!state.muteAlertDismissed && (Date.now() - state.micSilentSince) >= 25000) {
+                $("micMuteAlert")?.classList.remove("hidden");
+              }
+            } else {
+              state.micSilentSince = 0;
+              state.muteAlertDismissed = false;
+              $("micMuteAlert")?.classList.add("hidden");
+            }
+          }
+        } else {
+          state.micSilentSince = 0;
+          state.muteAlertDismissed = false;
+          $("micMuteAlert")?.classList.add("hidden");
+        }
+      } catch {}
+    };
+    ws.onclose = () => {
+      state.ws = null;
+      setTimeout(connectWs, 2500);
+    };
+  }
+
+  // ============================================================ Recording & Session Status
+  async function pollStatus() {
+    try {
+      const st = await api("/api/recording/status");
+      applyStatus(st);
+    } catch {}
+  }
+
+  function applyStatus(st) {
+    state.sessionState = st.state;
+    const dot = $("brandDot");
+    dot.classList.toggle("rec", st.state === "recording");
+
+    // Draft recovery banner
+    const banner = $("draftRecoveryBanner");
+    if (st.state === "idle" && st.pending_draft) {
+      const d = st.pending_draft;
+      $("draftRecoveryInfo").textContent =
+        `${fmtDate(d.started_at)} · ${d.segment_count} metin parçası${d.has_report ? " · İnceleme raporu hazır" : ""}`;
+      banner.classList.remove("hidden");
+    } else {
+      banner.classList.add("hidden");
+    }
+
+    // Paneller
+    const isIdle = st.state === "idle";
+    const isRec = st.state === "recording";
+    const isProc = st.state === "transcribing" || st.state === "analyzing";
+    const isReview = st.state === "review";
+
+    $("recordingCard").classList.toggle("hidden", isProc || isReview);
+    $("processingCard").classList.toggle("hidden", !isProc);
+    $("reviewSection").classList.toggle("hidden", !isReview);
+
+    if (isIdle || isRec) {
+      if (isRec && st.capture_mode && st.capture_mode !== state.captureMode) {
+        setCaptureMode(st.capture_mode);
+      }
+      const usesAudio = state.captureMode === "teams_hybrid" || state.captureMode === "audio_only";
+      const isPaused = isRec && Boolean(st.paused);
+      state.isPaused = isPaused;
+      $("studioHero").classList.toggle("is-recording", isRec && !isPaused);
+      $("studioHero").classList.toggle("is-paused", isPaused);
+      $("btnStartRec").classList.toggle("hidden", !isIdle);
+      $("btnPauseRec").classList.toggle("hidden", !isRec);
+      $("btnStopRec").classList.toggle("hidden", !isRec);
+      $("btnReconnectAudio").classList.toggle("hidden", !(isRec && usesAudio));
+      if (isRec) {
+        $("pauseRecLabel").textContent = isPaused ? "Devam Et" : "Duraklat";
+        $("pauseRecIcon").innerHTML = `<use href="#ic-${isPaused ? "play" : "pause"}"/>`;
+      }
+      $("btnFeedTabPaste").disabled = isRec;
+      $("btnFeedTabAudio").disabled = isRec;
+      $("bookmarkNoteInput").disabled = !isRec;
+      $("btnAddBookmark").disabled = !isRec;
+      $("quickMicSelect").disabled = isRec;
+      $("quickLoopSelect").disabled = isRec;
+      $("participantsBox").classList.toggle("hidden", isRec || state.captureMode !== "audio_only");
+      if (isIdle) {
+        $("timerDisplay").textContent = "00:00:00";
+        $("recMetaInfo").textContent = "Kayıt için hazır";
+        $("liveTailBox").innerHTML = LIVE_IDLE_HTML;
+        $("bookmarksList").innerHTML = "";
+        $("recWarnings").classList.add("hidden");
+      }
+      if (isRec) {
+        if (state.studioFeedTab !== "live") setStudioFeedTab("live");
+        $("timerDisplay").textContent = fmtTime(st.elapsed);
+        $("recMetaInfo").textContent = isPaused
+          ? "Kayıt duraklatıldı — devam etmek için 'Devam Et'e tıklayın"
+          : (st.capture_mode === "teams_rtt"
+              ? `Canlı kayıt sürüyor · Teams satırları: ${st.segment_count}`
+              : `Canlı kayıt sürüyor · İşlenen parça: ${st.segment_count} · Kuyrukta: ${st.pending_chunks}`);
+        renderLiveEntries(st.live_entries || [], st.live_tail || (st.capture_mode === "teams_rtt"
+          ? "Teams RTT / Canlı Altyazı metni bekleniyor..."
+          : "Konuşma bekleniyor..."));
+        renderBookmarks(st.bookmarks || []);
+        const w = $("recWarnings");
+        if (st.warnings && st.warnings.length) {
+          w.textContent = st.warnings.join(" | ");
+          w.classList.remove("hidden");
+        } else {
+          w.classList.add("hidden");
+        }
+      }
+    }
+
+    if (isProc) {
+      $("processingTitle").textContent = st.state === "transcribing"
+        ? "Kalan ses parçaları metne çevriliyor..."
+        : "LLM yapısal analiz raporu hazırlıyor...";
+      $("processingSub").textContent = st.progress || "Lütfen pencereyi kapatmayın.";
+    }
+
+    if (isReview) {
+      if (st.error) {
+        $("reviewErrorBanner").classList.remove("hidden");
+        $("reviewErrorMsg").textContent = st.error;
+      } else {
+        $("reviewErrorBanner").classList.add("hidden");
+      }
+      if (state.reportLoadedForUuid !== st.meeting_uuid || !state.report) {
+        state.reportLoadedForUuid = st.meeting_uuid;
+        state.report = JSON.parse(JSON.stringify(st.report || {}));
+        state.report.meeting_type = st.meeting_type || "GENERAL";
+        state.detectedSpeakers = st.detected_speakers || [];
+        state.speakerMapping = st.speaker_mapping || {};
+        renderReviewReport(st.transcript || "");
+      }
+    } else {
+      state.reportLoadedForUuid = null;
+      state.report = null;
+    }
+  }
+
+  function renderBookmarks(list) {
+    $("bookmarksList").innerHTML = list.map((b) =>
+      `<span class="chip">${ic("bookmark")} ${fmtTime(b.offset_seconds)} ${esc(b.note || "")}</span>`
+    ).join("");
+  }
+
+  // ============================================================ Review Report (Human-in-the-Loop)
+  function scheduleDraftSave() {
+    clearTimeout(state.draftSaveTimer);
+    state.draftSaveTimer = setTimeout(() => {
+      if (state.sessionState === "review" && state.report) {
+        api("/api/meetings/draft/report", { method: "PUT", body: { report: state.report } }).catch(() => {});
+      }
+    }, 600);
+  }
+
+  function renderReviewReport(transcript) {
+    const r = state.report;
+    $("reviewTitleInput").value = r.title || "";
+    $("reviewSummaryInput").value = r.summary || "";
+    $("reviewTranscriptBox").textContent = transcript || "(Transkript boş)";
+    renderReviewTags();
+    renderReviewDecisions();
+    renderReviewReferences();
+    renderReviewTodos();
+    renderReviewPersonaNotes();
+    renderSpeakerMappingBar();
+  }
+
+  function renderSpeakerMappingBar() {
+    const card = $("speakerMappingCard");
+    const rows = $("speakerMappingRows");
+    const dl = $("personaDatalist");
+    if (!card || !rows) return;
+    const labels = Array.from(new Set([...(state.detectedSpeakers || []), ...Object.keys(state.speakerMapping || {})]));
+    if (!labels.length) {
+      card.classList.add("hidden");
+      return;
+    }
+    card.classList.remove("hidden");
+    const options = allParticipantCandidates();
+    dl.innerHTML = options.map((n) => `<option value="${esc(n)}"></option>`).join("");
+    rows.innerHTML = labels.map((lbl) => `
+      <label class="field">
+        <span>${esc(lbl)} →</span>
+        <input type="text" list="personaDatalist" data-map-spk="${esc(lbl)}" value="${esc(state.speakerMapping[lbl] || "")}" placeholder="Kişi adı seçin veya yazın" />
+      </label>`).join("");
+  }
+
+  function renderReviewTags() {
+    const tags = state.report.tags || [];
+    $("reviewTagsChips").innerHTML = tags.map((t, i) =>
+      `<span class="chip">#${esc(t)} <button class="chip-del" data-del-tag="${i}" title="Sil">×</button></span>`
+    ).join("");
+    $("reviewTagsChips").querySelectorAll("[data-del-tag]").forEach((b) => {
+      b.onclick = () => { state.report.tags.splice(+b.dataset.delTag, 1); renderReviewTags(); scheduleDraftSave(); };
+    });
+  }
+
+  function renderReviewDecisions() {
+    const list = state.report.decisions || (state.report.decisions = []);
+    const box = $("reviewDecisionsList");
+    if (!list.length) { box.innerHTML = `<div class="small dim">Karar yok.</div>`; return; }
+    box.innerHTML = list.map((d, i) => `
+      <div class="editable-row">
+        <div class="fields">
+          <input type="text" data-k="decision_text" data-i="${i}" value="${esc(d.decision_text)}" placeholder="Alınan karar..." />
+          <input type="text" class="small muted" data-k="related_person" data-i="${i}" value="${esc(d.related_person)}" placeholder="İlgili kişi (opsiyonel)" />
+        </div>
+        <button class="icon-del" data-del="${i}" title="Sil">${ic("x")}</button>
+      </div>`).join("");
+    box.querySelectorAll("input").forEach((inp) => {
+      inp.oninput = () => { list[+inp.dataset.i][inp.dataset.k] = inp.value; scheduleDraftSave(); };
+    });
+    box.querySelectorAll("[data-del]").forEach((b) => {
+      b.onclick = () => { list.splice(+b.dataset.del, 1); renderReviewDecisions(); scheduleDraftSave(); };
+    });
+  }
+
+  function renderReviewReferences() {
+    const list = state.report.references || (state.report.references = []);
+    const box = $("reviewReferencesList");
+    if (!list.length) { box.innerHTML = `<div class="small dim">Referans yok.</div>`; return; }
+    box.innerHTML = list.map((ref, i) => `
+      <div class="editable-row">
+        <div class="fields"><input type="text" data-i="${i}" value="${esc(ref)}" placeholder="Sistem, doküman, ekip..." /></div>
+        <button class="icon-del" data-del="${i}" title="Sil">${ic("x")}</button>
+      </div>`).join("");
+    box.querySelectorAll("input").forEach((inp) => {
+      inp.oninput = () => { list[+inp.dataset.i] = inp.value; scheduleDraftSave(); };
+    });
+    box.querySelectorAll("[data-del]").forEach((b) => {
+      b.onclick = () => { list.splice(+b.dataset.del, 1); renderReviewReferences(); scheduleDraftSave(); };
+    });
+  }
+
+  function renderReviewTodos() {
+    const list = state.report.todos || (state.report.todos = []);
+    const box = $("reviewTodosList");
+    if (!list.length) { box.innerHTML = `<div class="small dim">Aksiyon yok.</div>`; return; }
+    box.innerHTML = list.map((t, i) => `
+      <div class="editable-row">
+        <div class="fields" style="grid-template-columns: 2fr 2fr 1.1fr 96px 132px;">
+          <input type="text" data-k="title" data-i="${i}" value="${esc(t.title)}" placeholder="Aksiyon başlığı" />
+          <input type="text" data-k="context" data-i="${i}" value="${esc(t.context)}" placeholder="Bağlam" />
+          <input type="text" list="personaDatalist" data-k="owner_name" data-i="${i}" value="${esc(t.owner_name)}" placeholder="Sorumlu" />
+          <select class="prio-select" data-k="priority" data-i="${i}" title="Öncelik">
+            <option value="Yüksek" ${t.priority === "Yüksek" ? "selected" : ""}>Yüksek</option>
+            <option value="Orta" ${(!t.priority || t.priority === "Orta") ? "selected" : ""}>Orta</option>
+            <option value="Düşük" ${t.priority === "Düşük" ? "selected" : ""}>Düşük</option>
+          </select>
+          <input type="date" class="due-input" data-k="due_date" data-i="${i}" value="${esc(t.due_date || "")}" title="Termin tarihi" />
+        </div>
+        <button class="icon-del" data-del="${i}" title="Sil">${ic("x")}</button>
+      </div>`).join("");
+    box.querySelectorAll("input, select").forEach((inp) => {
+      inp.oninput = inp.onchange = () => { list[+inp.dataset.i][inp.dataset.k] = inp.value; scheduleDraftSave(); };
+    });
+    box.querySelectorAll("[data-del]").forEach((b) => {
+      b.onclick = () => { list.splice(+b.dataset.del, 1); renderReviewTodos(); scheduleDraftSave(); };
+    });
+  }
+
+  function renderReviewPersonaNotes() {
+    const list = state.report.persona_notes || (state.report.persona_notes = []);
+    const box = $("reviewPersonaNotesList");
+    if (!list.length) { box.innerHTML = `<div class="small dim">Persona iş notu yok.</div>`; return; }
+    box.innerHTML = list.map((n, i) => `
+      <div class="editable-row">
+        <div class="fields" style="grid-template-columns: 1fr 3fr;">
+          <input type="text" data-k="person_name" data-i="${i}" value="${esc(n.person_name)}" placeholder="Kişi adı" />
+          <input type="text" data-k="note_text" data-i="${i}" value="${esc(n.note_text)}" placeholder="İş çıktısı / sorumluluk notu" />
+        </div>
+        <button class="icon-del" data-del="${i}" title="Sil">${ic("x")}</button>
+      </div>`).join("");
+    box.querySelectorAll("input").forEach((inp) => {
+      inp.oninput = () => { list[+inp.dataset.i][inp.dataset.k] = inp.value; scheduleDraftSave(); };
+    });
+    box.querySelectorAll("[data-del]").forEach((b) => {
+      b.onclick = () => { list.splice(+b.dataset.del, 1); renderReviewPersonaNotes(); scheduleDraftSave(); };
+    });
+  }
+
+  async function refreshTodosAndActiveMeeting() {
+    const tasks = [loadTodos(), loadMemory()];
+    if (state.selectedMeetingId) tasks.push(loadMeetingDetail(state.selectedMeetingId));
+    await Promise.all(tasks);
+  }
+
+  function renderTodoCardList(box, items, opts = {}) {
+    const { showCheckbox = false, showMeetingLink = false, cardBg = "", emptyHtml = "" } = opts;
+    if (!items.length) {
+      box.innerHTML = emptyHtml || `<div class="small dim">Aksiyon bulunamadı.</div>`;
+      return;
+    }
+    box.innerHTML = items.map((t) => {
+      const overdue = isOverdue(t.due_date, t.status);
+      return `
+        <div class="todo-item ${t.status === "CLOSED" ? "closed" : ""}" data-todo-card="${t.id}" ${cardBg ? `style="background:${cardBg};"` : ""}>
+          <div class="todo-row-main">
+            ${showCheckbox ? `<input type="checkbox" class="todo-chk" data-id="${t.id}" />` : ""}
+            <input type="text" class="todo-inline-title" data-f="title" value="${esc(t.title)}" placeholder="Aksiyon başlığı *" title="${esc(t.context || "Başlığı düzenlemek için tıklayın")}" />
+            <input type="text" list="personaDatalist" class="owner-input" data-f="owner_name" value="${esc(t.owner_name || "")}" placeholder="Sorumlu..." title="Atanan kişi" />
+            <select class="prio-select" data-f="priority" title="Öncelik">
+              <option value="Yüksek" ${t.priority === "Yüksek" ? "selected" : ""}>Yüksek</option>
+              <option value="Orta" ${(!t.priority || t.priority === "Orta") ? "selected" : ""}>Orta</option>
+              <option value="Düşük" ${t.priority === "Düşük" ? "selected" : ""}>Düşük</option>
+            </select>
+            <input type="date" class="due-input" data-f="due_date" value="${esc(t.due_date || "")}" title="Termin tarihi" />
+            ${overdue ? `<span class="pill danger" title="Termin tarihi geçti">Gecikmiş</span>` : ""}
+            ${t.ado_exported_at ? `<span class="pill ok" title="ADO CSV dışa aktarıldı: ${esc(fmtDate(t.ado_exported_at))}">${ic("check")} CSV</span>` : ""}
+            <button type="button" class="btn btn-xs btn-ghost" data-toggle-ctx="${t.id}" title="İçerik açıklamasını göster / düzenle">${ic("doc")}</button>
+            <button type="button" class="btn btn-xs btn-primary" data-save-todo="${t.id}" title="Değişiklikleri kaydet">${ic("save")} Kaydet</button>
+            <button type="button" class="btn btn-xs ${t.status === "OPEN" ? "btn-success" : ""}" data-toggle-todo="${t.id}" data-next="${t.status === "OPEN" ? "CLOSED" : "OPEN"}">
+              ${ic(t.status === "OPEN" ? "check" : "refresh")} ${t.status === "OPEN" ? "Kapat" : "Aç"}
+            </button>
+            <button type="button" class="icon-del" data-del-todo="${t.id}" title="Sil">${ic("trash")}</button>
+          </div>
+          <div class="todo-ctx-drawer hidden" data-ctx-box="${t.id}">
+            <input type="text" class="todo-inline-ctx" style="flex:1;" data-f="context" value="${esc(t.context || "")}" placeholder="İçerik / bağlam açıklaması ekle..." />
+            ${showMeetingLink && t.meeting_id && t.meeting_title
+              ? `<a class="meeting-link" data-jump-meeting="${t.meeting_id}" title="Toplantı detayına git">${ic("doc")} ${esc(t.meeting_title)} →</a>`
+              : ""}
+          </div>
+        </div>`;
+    }).join("");
+
+    if (showCheckbox) {
+      box.querySelectorAll(".todo-chk").forEach((c) => {
+        c.onchange = () => {
+          if (c.checked) state.selectedTodoIds.add(+c.dataset.id);
+          else state.selectedTodoIds.delete(+c.dataset.id);
+        };
+      });
+    }
+
+    const saveRow = async (card) => {
+      const tid = +card.dataset.todoCard;
+      const title = card.querySelector('[data-f="title"]').value.trim();
+      if (!title) return toast("Aksiyon başlığı boş olamaz", "err");
+      try {
+        await api(`/api/todos/${tid}`, {
+          method: "PATCH",
+          body: {
+            title,
+            context: card.querySelector('[data-f="context"]').value.trim(),
+            owner_name: card.querySelector('[data-f="owner_name"]').value.trim(),
+            priority: card.querySelector('[data-f="priority"]').value,
+            due_date: card.querySelector('[data-f="due_date"]').value,
+          },
+        });
+        card.classList.remove("is-dirty");
+        toast("Aksiyon kaydedildi", "ok");
+        await refreshTodosAndActiveMeeting();
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    box.querySelectorAll("[data-todo-card]").forEach((card) => {
+      card.querySelectorAll("[data-f]").forEach((el) => {
+        const markDirty = () => card.classList.add("is-dirty");
+        el.oninput = markDirty;
+        el.onchange = markDirty;
+        if (el.tagName === "INPUT" && el.type === "text") {
+          el.onkeydown = (e) => { if (e.key === "Enter") { e.preventDefault(); saveRow(card); } };
+        }
+      });
+    });
+
+    box.querySelectorAll("[data-toggle-ctx]").forEach((b) => {
+      b.onclick = () => {
+        const drawer = box.querySelector(`[data-ctx-box="${b.dataset.toggleCtx}"]`);
+        if (drawer) {
+          const hidden = drawer.classList.toggle("hidden");
+          if (!hidden) drawer.querySelector("input")?.focus();
+        }
+      };
+    });
+    box.querySelectorAll("[data-save-todo]").forEach((b) => {
+      b.onclick = () => {
+        const card = b.closest("[data-todo-card]");
+        if (card) saveRow(card);
+      };
+    });
+    box.querySelectorAll("[data-toggle-todo]").forEach((b) => {
+      b.onclick = async () => {
+        await api(`/api/todos/${b.dataset.toggleTodo}`, { method: "PATCH", body: { status: b.dataset.next } });
+        refreshTodosAndActiveMeeting();
+      };
+    });
+    box.querySelectorAll("[data-del-todo]").forEach((b) => {
+      b.onclick = async () => {
+        if (!confirm("Bu aksiyonu silmek istiyor musunuz?")) return;
+        await api(`/api/todos/${b.dataset.delTodo}`, { method: "DELETE" });
+        refreshTodosAndActiveMeeting();
+      };
+    });
+    if (showMeetingLink) {
+      box.querySelectorAll("[data-jump-meeting]").forEach((el) => {
+        el.onclick = () => jumpToMeeting(+el.dataset.jumpMeeting);
+      });
+    }
+  }
+
+  // ============================================================ Todos & ADO CSV
+  async function loadTodos() {
+    const params = new URLSearchParams();
+    const status = $("todoStatusFilter").value;
+    const owner = $("todoOwnerFilter")?.value || "";
+    const adoState = $("todoAdoFilter")?.value || "";
+    const priority = $("todoPriorityFilter")?.value || "";
+    const q = ($("memorySearchInput")?.value || "").trim();
+    if (status) params.set("status", status);
+    if (owner) params.set("owner", owner);
+    if (adoState) params.set("ado_state", adoState);
+    if (priority) params.set("priority", priority);
+    if (q) params.set("q", q);
+
+    const [data] = await Promise.all([
+      api(`/api/todos?${params.toString()}`),
+      refreshParticipantsPool(),
+    ]);
+    state.todos = data.todos || [];
+    const facets = data.facets || {};
+    $("statOpenTodos").textContent = facets.open ?? 0;
+    $("statClosedTodos").textContent = facets.closed ?? 0;
+    $("statExportedTodos").textContent = facets.exported ?? 0;
+
+    // Üst sekme rozeti: arama/filtre aktifse eşleşen sayıyı, değilse toplam açık sayıyı göster
+    const navBadge = $("navOpenTodosBadge");
+    if (navBadge) navBadge.textContent = String((q || owner || adoState) ? state.todos.length : (facets.open ?? 0));
+
+    // Sorumlu filtresi seçeneklerini canlı doldur (seçili değeri koruyarak)
+    const ownerSel = $("todoOwnerFilter");
+    if (ownerSel) {
+      const prevOwner = ownerSel.value;
+      const ownerOpts = (facets.owners || []).map((o) =>
+        `<option value="${esc(o.name)}">${esc(o.name)} (${o.count})</option>`
+      ).join("");
+      ownerSel.innerHTML =
+        `<option value="">Sorumlu: Tümü</option>` +
+        `<option value="__unassigned__">Atanmamış (${facets.unassigned ?? 0})</option>` +
+        ownerOpts;
+      ownerSel.value = prevOwner;
+    }
+
+    updateMemoryClearBtn();
+    state.selectedTodoIds.clear();
+    $("todoSelectAll").checked = false;
+    $("todoCountLabel").textContent = q
+      ? `"${q}" için ${state.todos.length} aksiyon`
+      : `${state.todos.length} aksiyon`;
+    const box = $("todosList");
+    const emptyMsg = q
+      ? emptyStateHtml("search", "Eşleşen aksiyon yok", `"${q}" ve seçili filtreler için aksiyon bulunamadı.`)
+      : emptyStateHtml("inbox", "Aksiyon bulunamadı", "Toplantı analizlerinden veya manuel eklediğiniz aksiyonlar burada listelenir.");
+    renderTodoCardList(box, state.todos, { showCheckbox: true, showMeetingLink: true, emptyHtml: emptyMsg });
+  }
+
+  function adoModalPayload() {
+    const ids = state.adoOverrideIds ? state.adoOverrideIds : Array.from(state.selectedTodoIds);
+    return {
+      ids,
+      status: ids.length ? null : ($("todoStatusFilter").value || "OPEN"),
+      area_path: $("adoAreaInput").value,
+      iteration_path: $("adoIterationInput").value,
+      default_tags: $("adoTagsInput").value,
+      include_meeting_tags: $("adoIncludeMeetingTags").checked,
+      include_assigned_to: $("adoIncludeAssigned").checked,
+      only_not_exported: $("adoOnlyNotExported").checked,
+      close_after_export: $("adoCloseAfterExport").checked,
+      remember: $("adoRemember").checked,
+    };
+  }
+
+  async function refreshAdoPreview() {
+    const box = $("adoPreviewBox");
+    try {
+      const p = await api("/api/todos/ado-preview", { method: "POST", body: adoModalPayload() });
+      if (!p.ok) {
+        box.innerHTML = `<div class="small" style="color:#ff7b72;">${esc(p.error)} (${p.count} kayıt bulundu)</div>`;
+        return;
+      }
+      if (!p.count) {
+        box.innerHTML = `<div class="small muted">Bu seçimde dışa aktarılacak aksiyon yok.</div>`;
+        return;
+      }
+      const rows = (p.sample || []).map((s) =>
+        `<div class="small">• <strong>${esc(s.title)}</strong> <span class="dim">[${esc(s.tags)}]</span></div>`
+      ).join("");
+      box.innerHTML = `
+        <div class="small" style="color:#56d364; margin-bottom:6px;">
+          ✓ <strong>${p.count}</strong> adet <strong>${esc(p.work_item_type)}</strong> hazır
+          · Area: <span class="mono">${esc(p.area_path)}</span> · Iteration: <span class="mono">${esc(p.iteration_path)}</span>
+        </div>
+        ${rows}
+        ${p.count > 5 ? `<div class="small dim mt-8">... ve ${p.count - 5} kayıt daha</div>` : ""}`;
+    } catch (e) {
+      box.innerHTML = `<div class="small" style="color:#ff7b72;">${esc(e.message)}</div>`;
+    }
+  }
+
+  function openAdoModal(overrideIds = null, scopeLabel = "") {
+    state.adoOverrideIds = Array.isArray(overrideIds) && overrideIds.length ? overrideIds : null;
+    const ado = (state.config && state.config.ado) || {};
+    $("adoAreaInput").value = ado.area_path || "";
+    $("adoIterationInput").value = ado.iteration_path || "";
+    $("adoTagsInput").value = ado.default_tags ?? "MeetingAssistant";
+    $("adoIncludeMeetingTags").checked = ado.include_meeting_tags !== false;
+    $("adoIncludeAssigned").checked = !!ado.include_assigned_to;
+    $("adoCloseAfterExport").checked = !!ado.close_after_export;
+    if (state.adoOverrideIds) {
+      $("adoScopeInfo").textContent = scopeLabel || `${state.adoOverrideIds.length} aksiyon (seçili toplantı)`;
+    } else {
+      const n = state.selectedTodoIds.size;
+      $("adoScopeInfo").textContent = n ? `${n} seçili aksiyon` : "Filtredeki aksiyonlar (varsayılan: Açık)";
+    }
+    openModal("adoModal");
+    refreshAdoPreview();
+  }
+
+  // ============================================================ Memory, Tree & Parquet
+  async function loadMemory() {
+    const params = new URLSearchParams();
+    if ($("memorySearchInput").value.trim()) params.set("q", $("memorySearchInput").value.trim());
+    if (state.selectedTag) params.set("tag", state.selectedTag);
+    params.set("include_archived", $("memoryShowArchived").checked ? "true" : "false");
+
+    const treeData = await api(`/api/meetings/tree?${params.toString()}`);
+
+    // YIL / AY ağacı
+    const panel = $("meetingTreePanel");
+    const tree = treeData.tree || [];
+    const totalCount = tree.reduce((acc, y) => acc + (y.count || 0), 0);
+    const navM = $("navMeetingsCount");
+    if (navM) navM.textContent = String(totalCount);
+    const qVal = $("memorySearchInput").value.trim();
+    const hasFilter = Boolean(qVal || state.selectedTag);
+    updateMemoryClearBtn();
+    const infoEl = $("memoryResultInfo");
+    if (infoEl) {
+      if (qVal) infoEl.textContent = `"${qVal}" için ${totalCount} toplantı bulundu`;
+      else if (hasFilter) infoEl.textContent = `Filtre sonucu: ${totalCount} toplantı`;
+      else infoEl.textContent = `Toplam ${totalCount} toplantı`;
+    }
+    if (!tree.length) {
+      panel.innerHTML = qVal
+        ? emptyStateHtml("search", "Eşleşen toplantı yok", `"${qVal}" araması için sonuç bulunamadı.`)
+        : emptyStateHtml("folder", "Kayıtlı toplantı yok", "Toplantı kaydedin veya Parquet içe aktarın.");
+      return;
+    }
+
+    // İlk açılışta yalnızca en güncel yıl ve en güncel ay açık gelir; arama/filtrede hepsi açılır
+    if (!state.treeInitialized && tree.length) {
+      state.treeInitialized = true;
+      state.expandedYears.add(tree[0].year);
+      if (tree[0].months && tree[0].months.length) {
+        state.expandedMonths.add(tree[0].months[0].year_month);
+      }
+    }
+
+    const forceExpand = Boolean(qVal || state.selectedTag);
+    panel.innerHTML = tree.map((y) => {
+      const yOpen = forceExpand || state.expandedYears.has(y.year);
+      return `
+      <div class="tree-year">
+        <div class="tree-year-hdr" data-toggle-year="${esc(y.year)}">
+          <span class="row" style="gap:6px;">
+            <span class="small muted">${yOpen ? "▾" : "▸"}</span>
+            ${ic("folder")} ${esc(y.year)} <span class="small muted">(${y.count})</span>
+          </span>
+          <button class="btn btn-xs btn-ghost" data-export-year="${esc(y.year)}" title="Bu yılı Parquet olarak arşivle">${ic("download")}</button>
+        </div>
+        ${yOpen ? y.months.map((m) => {
+          const mOpen = forceExpand || state.expandedMonths.has(m.year_month);
+          return `
+          <div class="tree-month">
+            <div class="tree-month-hdr" data-toggle-month="${esc(m.year_month)}">
+              <span class="row" style="gap:6px;">
+                <span class="small muted">${mOpen ? "▾" : "▸"}</span>
+                ${ic("calendar")} ${esc(m.label)} (${m.meetings.length})
+              </span>
+              <button class="btn btn-xs btn-ghost" data-export-month="${esc(m.year_month)}" title="Bu ayı Parquet olarak arşivle">${ic("download")}</button>
+            </div>
+            ${mOpen ? m.meetings.map((mt) => `
+              <div class="tree-meeting ${state.selectedMeetingId === mt.id ? "active" : ""}" data-mid="${mt.id}">
+                <div class="row-between" style="gap:6px; flex-wrap:nowrap; align-items:flex-start;">
+                  <div class="tree-meeting-title">${esc(mt.title)}</div>
+                  ${mt.open_todo_count > 0 ? `<span class="pill warn" style="flex-shrink:0;" title="${mt.open_todo_count} açık aksiyon">${mt.open_todo_count} açık</span>` : ""}
+                </div>
+                ${mt.is_archived ? `<div class="row mt-8" style="gap:4px;"><span class="pill">Arşiv</span></div>` : ""}
+              </div>`).join("") : ""}
+          </div>`;
+        }).join("") : ""}
+      </div>`;
+    }).join("");
+
+    panel.querySelectorAll("[data-toggle-year]").forEach((el) => {
+      el.onclick = () => {
+        const y = el.dataset.toggleYear;
+        if (state.expandedYears.has(y)) state.expandedYears.delete(y);
+        else state.expandedYears.add(y);
+        loadMemory();
+      };
+    });
+    panel.querySelectorAll("[data-toggle-month]").forEach((el) => {
+      el.onclick = () => {
+        const ym = el.dataset.toggleMonth;
+        if (state.expandedMonths.has(ym)) state.expandedMonths.delete(ym);
+        else state.expandedMonths.add(ym);
+        loadMemory();
+      };
+    });
+    panel.querySelectorAll("[data-mid]").forEach((el) => {
+      el.onclick = () => loadMeetingDetail(+el.dataset.mid);
+    });
+    panel.querySelectorAll("[data-export-year]").forEach((b) => {
+      b.onclick = (e) => { e.stopPropagation(); openParquetExportModal("year", b.dataset.exportYear); };
+    });
+    panel.querySelectorAll("[data-export-month]").forEach((b) => {
+      b.onclick = (e) => { e.stopPropagation(); openParquetExportModal("month", b.dataset.exportMonth); };
+    });
+  }
+
+  async function loadMeetingDetail(mid) {
+    state.selectedMeetingId = mid;
+    document.querySelectorAll(".tree-meeting").forEach((el) => el.classList.toggle("active", +el.dataset.mid === mid));
+    const [m] = await Promise.all([api(`/api/meetings/${mid}`), refreshParticipantsPool()]);
+    const mtodos = m.todos || [];
+    const openIds = mtodos.filter((t) => t.status === "OPEN").map((t) => t.id);
+    const panel = $("meetingDetailPanel");
+    panel.innerHTML = `
+      <div class="card">
+        <div class="row-between mb-12">
+          <div>
+            <h3 style="margin:0 0 4px;">${esc(m.title)}</h3>
+            <div class="small muted">
+              ${fmtDate(m.created_at)}
+              ${m.duration_seconds ? ` · Süre: ${fmtTime(m.duration_seconds)}` : ""}
+              ${m.is_archived ? ` · <span class="pill warn">Arşivlendi</span>` : ""}
+            </div>
+          </div>
+          <div class="row">
+            <button class="btn btn-sm" id="btnDetailCopyMd" title="Outlook ve Teams'e yapıştırılabilir tutanak kopyala">${ic("copy")} E-posta / Teams</button>
+            <button class="btn btn-xs" id="btnDetailDlMd" title="Markdown (.md) indir">${ic("download")} .md</button>
+            <button class="btn btn-xs" id="btnDetailDlHtml" title="HTML (.html) indir">${ic("download")} .html</button>
+            <button class="btn btn-sm btn-primary" id="btnDetailExportPq">${ic("download")} Parquet</button>
+            <button class="btn btn-sm btn-danger" id="btnDetailDelete">${ic("trash")} Sil</button>
+          </div>
+        </div>
+        ${(m.tags || []).length ? `<div class="chips mb-12">${m.tags.map((t) => `<span class="chip">#${esc(t)}</span>`).join("")}</div>` : ""}
+        ${m.summary ? `<div class="mb-12"><div class="small muted mb-8">Yönetici Özeti</div><div>${esc(m.summary)}</div></div>` : ""}
+        ${(m.decisions || []).length ? `
+          <div class="mb-12"><div class="small muted mb-8">Alınan Kararlar</div>
+            <ul style="margin:0; padding-left:18px;">${m.decisions.map((d) => `<li>${esc(d.decision_text)}${d.related_person ? ` <span class="muted">(${esc(d.related_person)})</span>` : ""}</li>`).join("")}</ul>
+          </div>` : ""}
+        ${(m.references || []).length ? `
+          <div class="mb-12"><div class="small muted mb-8">Referanslar</div>
+            <div class="chips">${m.references.map((r) => `<span class="pill">${esc(r)}</span>`).join("")}</div>
+          </div>` : ""}
+
+        <!-- Etkileşimli Toplantı Aksiyonları (Seçenek 1) -->
+        <div class="card mb-12" style="background:var(--bg-input); padding:14px 16px;">
+          <div class="row-between mb-12">
+            <strong class="small row" style="gap:6px;">
+              ${ic("bolt")} Bu Toplantının Aksiyonları (${mtodos.length})
+              ${openIds.length ? `<span class="pill warn">${openIds.length} açık</span>` : ""}
+            </strong>
+            <div class="row">
+              <button class="btn btn-xs" id="btnDetailNewTodoToggle">${ic("plus")} Aksiyon Ekle</button>
+              <button class="btn btn-xs btn-primary" id="btnDetailAdoCsv" ${mtodos.length ? "" : "disabled"}>
+                ${ic("download")} Bu Toplantı için ADO CSV
+              </button>
+            </div>
+          </div>
+
+          <div class="hidden mb-12" id="detailNewTodoForm">
+            <div class="grid-3 mb-8">
+              <input type="text" id="detailTodoTitle" placeholder="Aksiyon başlığı *" />
+              <input type="text" id="detailTodoOwner" list="personaDatalist" placeholder="Sorumlu kişi" />
+              <input type="text" id="detailTodoContext" placeholder="Kısa bağlam" />
+            </div>
+            <div class="grid-3 mb-8">
+              <select id="detailTodoPriority">
+                <option value="Yüksek">Öncelik: Yüksek</option>
+                <option value="Orta" selected>Öncelik: Orta</option>
+                <option value="Düşük">Öncelik: Düşük</option>
+              </select>
+              <input type="date" id="detailTodoDueDate" title="Termin tarihi" />
+              <div class="row">
+                <button class="btn btn-primary btn-xs" id="btnDetailCreateTodo">${ic("check")} Ekle</button>
+                <button class="btn btn-ghost btn-xs" id="btnDetailCancelTodo">İptal</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="detailTodosBox"></div>
+        </div>
+
+        ${(m.persona_notes || []).length ? `
+          <div class="mb-12"><div class="small muted mb-8">Persona İş Notları</div>
+            <ul style="margin:0; padding-left:18px;">${m.persona_notes.map((n) => `<li><strong>${esc(n.person_name)}:</strong> ${esc(n.note_text)}</li>`).join("")}</ul>
+          </div>` : ""}
+        ${(m.bookmarks || []).length ? `
+          <div class="mb-12"><div class="small muted mb-8">İşaretler (Bookmark)</div>
+            <div class="chips">${m.bookmarks.map((b) => `<span class="chip">★ ${fmtTime(b.offset_seconds)} ${esc(b.note || "")}</span>`).join("")}</div>
+          </div>` : ""}
+        ${m.transcript ? `<details class="subtle-accordion"><summary>${ic("doc")} Ham Transkript</summary><div class="live-box mt-8" style="max-height:280px;">${esc(m.transcript)}</div></details>` : ""}
+      </div>`;
+
+    const refreshAll = async () => { await loadMeetingDetail(mid); loadMemory(); loadTodos(); };
+
+    $("btnDetailCopyMd").onclick = async () => {
+      const res = await api(`/api/meetings/${mid}/markdown`);
+      copyRichMinutes(res.html, res.markdown, $("btnDetailCopyMd"));
+    };
+    $("btnDetailDlMd").onclick = async () => {
+      const res = await api(`/api/meetings/${mid}/markdown`);
+      const slug = (m.title || "toplanti").replace(/[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ_-]+/g, "_").slice(0, 60);
+      downloadTextFile(res.markdown, `${slug}.md`, "text/markdown;charset=utf-8");
+    };
+    $("btnDetailDlHtml").onclick = async () => {
+      const res = await api(`/api/meetings/${mid}/markdown`);
+      const slug = (m.title || "toplanti").replace(/[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ_-]+/g, "_").slice(0, 60);
+      const doc = `<!DOCTYPE html><html lang="tr"><head><meta charset="UTF-8"><title>${esc(m.title)}</title></head><body style="padding:24px;background:#ffffff;">${res.html}</body></html>`;
+      downloadTextFile(doc, `${slug}.html`, "text/html;charset=utf-8");
+    };
+    $("btnDetailExportPq").onclick = () => openParquetExportModal("meeting", String(mid));
+    $("btnDetailDelete").onclick = async () => {
+      if (!confirm("Bu toplantıyı ve bağlı karar/aksiyon kayıtlarını kalıcı olarak silmek istiyor musunuz?")) return;
+      await api(`/api/meetings/${mid}`, { method: "DELETE" });
+      state.selectedMeetingId = null;
+      panel.innerHTML = emptyStateHtml("folder", "Toplantı silindi", "Soldaki ağaçtan başka bir toplantı seçebilirsiniz.");
+      loadMemory();
+      loadTodos();
+      toast("Toplantı silindi", "ok");
+    };
+
+    $("btnDetailNewTodoToggle").onclick = () => $("detailNewTodoForm").classList.toggle("hidden");
+    $("btnDetailCancelTodo").onclick = () => $("detailNewTodoForm").classList.add("hidden");
+    $("btnDetailCreateTodo").onclick = async () => {
+      const title = $("detailTodoTitle").value.trim();
+      if (!title) return toast("Aksiyon başlığı gerekli", "err");
+      await api("/api/todos", {
+        method: "POST",
+        body: {
+          meeting_id: mid,
+          title,
+          owner_name: $("detailTodoOwner").value,
+          context: $("detailTodoContext").value,
+          priority: $("detailTodoPriority").value,
+          due_date: $("detailTodoDueDate").value,
+        },
+      });
+      toast("Aksiyon eklendi", "ok");
+      refreshAll();
+    };
+    $("btnDetailAdoCsv").onclick = () => {
+      const ids = openIds.length ? openIds : mtodos.map((t) => t.id);
+      openAdoModal(ids, `${m.title} (${ids.length} aksiyon)`);
+    };
+
+    renderTodoCardList($("detailTodosBox"), mtodos, {
+      showCheckbox: false,
+      showMeetingLink: false,
+      cardBg: "var(--bg-card)",
+      emptyHtml: `<div class="small dim">Bu toplantıya bağlı aksiyon yok.</div>`,
+    });
+  }
+
+  function openParquetExportModal(scope = "all", param = "") {
+    $("pqScope").value = scope;
+    $("pqParamInput").value = param;
+    updatePqParamVisibility();
+    openModal("parquetExportModal");
+  }
+
+  function updatePqParamVisibility() {
+    const sc = $("pqScope").value;
+    $("pqParamWrap").classList.toggle("hidden", sc === "all" || sc === "meeting");
+    $("pqParamInput").placeholder = sc === "year" ? "2026" : "2026-12";
+  }
+
+  // ============================================================ Personas
+  async function loadPersonas() {
+    const data = await api("/api/personas");
+    state.personasCache = data.personas || [];
+    const dl = $("personaDatalist");
+    if (dl) {
+      dl.innerHTML = allParticipantCandidates().map((n) => `<option value="${esc(n)}"></option>`).join("");
+    }
+    renderPersonasList();
+  }
+
+  function renderPersonasList() {
+    const box = $("personasList");
+    const q = ($("personaSearchInput")?.value || "").trim().toLowerCase();
+    const list = (state.personasCache || []).filter((p) => {
+      if (!q) return true;
+      const hay = `${p.full_name || ""} ${p.role_or_team || ""} ${p.email || ""} ${p.aliases || ""}`.toLowerCase();
+      return hay.includes(q);
+    });
+    const cnt = $("personasCountLabel");
+    if (cnt) cnt.textContent = `${list.length}`;
+    if (!list.length) {
+      box.innerHTML = q
+        ? emptyStateHtml("search", "Eşleşen kişi yok", `"${q}" için sonuç bulunamadı.`)
+        : emptyStateHtml("users", "Henüz kişi yok", "Toplantılardan otomatik oluşur veya + Kişi / Toplu ile ekleyin.");
+      return;
+    }
+    box.innerHTML = list.map((p) => `
+      <div class="tree-meeting ${state.selectedPersonaId === p.id ? "active" : ""}" style="margin-left:0;" data-pid="${p.id}">
+        <div class="row" style="flex-wrap:nowrap; align-items:center;">
+          ${avatarHtml(p.full_name)}
+          <div style="min-width:0; flex:1;">
+            <div class="row-between" style="gap:4px; flex-wrap:nowrap;">
+              <div class="tree-meeting-title" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(p.full_name)}</div>
+              ${p.open_todo_count > 0 ? `<span class="pill warn" title="${p.open_todo_count} açık aksiyon">${p.open_todo_count} açık</span>` : ""}
+            </div>
+            <div class="small dim" style="overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">${esc(p.role_or_team || "Rol belirtilmemiş")} · ${p.note_count} not · ${p.decision_count} karar</div>
+          </div>
+        </div>
+      </div>`).join("");
+    box.querySelectorAll("[data-pid]").forEach((el) => {
+      el.onclick = () => { state.personaTimelineFilter = "all"; loadPersonaDetail(+el.dataset.pid); };
+    });
+  }
+
+  function jumpToMeeting(mid) {
+    const memTab = document.querySelector(".tab-btn[data-tab='memory']");
+    if (memTab && !memTab.classList.contains("active")) memTab.click();
+    setMemoryView("meetings");
+    loadMeetingDetail(mid);
+  }
+
+  async function loadPersonaDetail(pid) {
+    state.selectedPersonaId = pid;
+    document.querySelectorAll("[data-pid]").forEach((el) => el.classList.toggle("active", +el.dataset.pid === pid));
+    const p = await api(`/api/personas/${pid}`);
+    const kindLabels = { note: "Toplantı Notu", manual_note: "Manuel Not", decision: "Karar", todo: "Aksiyon", daily: "Daily" };
+    const tl = (p.timeline || []).filter((i) => i.kind !== "daily");
+    const counts = {
+      all: tl.length,
+      decision: tl.filter((i) => i.kind === "decision").length,
+      todo: tl.filter((i) => i.kind === "todo").length,
+      note: tl.filter((i) => i.kind === "note" || i.kind === "manual_note").length,
+    };
+    const filtered = tl.filter((i) => {
+      if (state.personaTimelineFilter === "all") return true;
+      if (state.personaTimelineFilter === "note") return i.kind === "note" || i.kind === "manual_note";
+      return i.kind === state.personaTimelineFilter;
+    });
+    const aliases = (p.aliases || "").split(",").map((s) => s.trim()).filter(Boolean);
+    const panel = $("personaDetailPanel");
+    panel.innerHTML = `
+      <div class="card">
+        <div class="row-between mb-12" style="align-items:flex-start;">
+          <div class="row" style="align-items:flex-start;">
+            ${avatarHtml(p.full_name, true)}
+            <div>
+              <h3 style="margin:0 0 4px;">${esc(p.full_name)}</h3>
+              <div class="small muted">${esc(p.role_or_team || "Rol / Ekip belirtilmemiş")}</div>
+              <div class="row mt-8" style="gap:8px;">
+                ${p.email ? `<span class="pill accent">${ic("mail")} ${esc(p.email)}</span>` : ""}
+                ${aliases.map((a) => `<span class="pill">aka: ${esc(a)}</span>`).join("")}
+              </div>
+            </div>
+          </div>
+          <div class="row">
+            <button class="btn btn-sm" id="btnEditPersonaToggle">${ic("edit")} Düzenle</button>
+            <button class="btn btn-sm" id="btnOpenMergePersona" title="Mükerrer kişi kartını başka bir kişiyle birleştir">${ic("merge")} Birleştir</button>
+            <button class="btn btn-sm btn-danger" id="btnDeletePersona">${ic("trash")} Sil</button>
+          </div>
+        </div>
+
+        <!-- Inline Profil Düzenleme Formu (Düzenle butonuna basınca açılır) -->
+        <div class="card hidden mb-12" id="personaEditForm" style="background:var(--bg-input); padding:14px;">
+          <div class="grid-2 mb-8">
+            <label class="field">Ad Soyad * <input type="text" id="editPersonaName" value="${esc(p.full_name)}" /></label>
+            <label class="field">Rol / Ekip <input type="text" id="editPersonaRole" value="${esc(p.role_or_team || "")}" placeholder="Örn: Veri Mimarı" /></label>
+          </div>
+          <div class="grid-2 mb-12">
+            <label class="field">E-posta (opsiyonel) <input type="text" id="editPersonaEmail" value="${esc(p.email || "")}" placeholder="ad.soyad@kurum.com" /></label>
+            <label class="field">Takma Adlar (virgülle ayrılmış) <input type="text" id="editPersonaAliases" value="${esc(p.aliases || "")}" placeholder="Örn: Ayşe, Ayşe Hanım" /></label>
+          </div>
+          <div class="row">
+            <button class="btn btn-primary btn-sm" id="btnSavePersonaEdit">${ic("save")} Değişiklikleri Kaydet</button>
+            <button class="btn btn-ghost btn-sm" id="btnCancelPersonaEdit">İptal</button>
+            <span class="small dim">Ad değişirse tüm geçmiş karar, aksiyon ve daily kayıtları da güncellenir.</span>
+          </div>
+        </div>
+
+        <!-- Hızlı Manuel İş Notu -->
+        <div class="row mb-12">
+          <input type="text" id="personaNewNoteInput" placeholder="Manuel iş notu ekle (Enter ile kaydeder)..." style="flex:1;" />
+          <button class="btn btn-primary btn-sm" id="btnAddPersonaManualNote">${ic("plus")} Not Ekle</button>
+        </div>
+
+        <!-- Zaman Tüneli Filtre Çipleri -->
+        <div class="row-between mb-12">
+          <div class="chips" id="personaTlFilters">
+            ${[
+              ["all", `Tümü (${counts.all})`],
+              ["decision", `Kararlar (${counts.decision})`],
+              ["todo", `Aksiyonlar (${counts.todo})`],
+              ["note", `Notlar (${counts.note})`],
+            ].map(([k, lbl]) => `<span class="chip clickable ${state.personaTimelineFilter === k ? "active" : ""}" data-tl-filter="${k}">${lbl}</span>`).join("")}
+          </div>
+        </div>
+
+        ${filtered.length ? filtered.map((item) => `
+          <div class="timeline-item kind-${esc(item.kind)}">
+            <div class="row-between">
+              <div class="row">
+                <span class="pill accent">${kindLabels[item.kind] || item.kind}</span>
+                ${item.kind === "todo" ? `<span class="pill ${item.status === "OPEN" ? "warn" : "ok"}">${item.status === "OPEN" ? "Açık" : "Kapalı"}</span>` : ""}
+                <span class="small dim">${fmtDate(item.created_at)}</span>
+                ${item.meeting_id && item.meeting_title
+                  ? `<a class="meeting-link" data-jump-meeting="${item.meeting_id}" title="Toplantı detayına git">· ${esc(item.meeting_title)} →</a>`
+                  : ""}
+              </div>
+              ${item.kind === "manual_note" || item.kind === "note" ? `<button class="icon-del" data-del-pnote="${item.id}" title="Notu sil">${ic("trash")}</button>` : ""}
+            </div>
+            <div class="mt-8">
+              ${item.kind === "daily"
+                ? `<div class="small">Biten: ${esc(item.completed_work || "—")} | Devam: ${esc(item.new_or_ongoing_work || "—")} | Engel: ${esc(item.blockers || "Yok")}</div>`
+                : `<div>${esc(item.text || "")}</div>${item.context ? `<div class="small muted">${esc(item.context)}</div>` : ""}`}
+            </div>
+          </div>`).join("") : emptyStateHtml("doc", "Bu filtrede kayıt yok", "Diğer filtreleri seçebilir veya yeni iş notu ekleyebilirsiniz.")}
+      </div>`;
+
+    $("btnEditPersonaToggle").onclick = () => $("personaEditForm").classList.toggle("hidden");
+    $("btnCancelPersonaEdit").onclick = () => $("personaEditForm").classList.add("hidden");
+    $("btnSavePersonaEdit").onclick = async () => {
+      try {
+        await api(`/api/personas/${pid}`, {
+          method: "PATCH",
+          body: {
+            full_name: $("editPersonaName").value.trim(),
+            role_or_team: $("editPersonaRole").value.trim(),
+            email: $("editPersonaEmail").value.trim(),
+            aliases: $("editPersonaAliases").value.trim(),
+          },
+        });
+        toast("Kişi bilgileri güncellendi", "ok");
+        await loadPersonas();
+        loadPersonaDetail(pid);
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    $("btnOpenMergePersona").onclick = () => {
+      const others = (state.personasCache || []).filter((x) => x.id !== pid);
+      if (!others.length) return toast("Birleştirilecek başka kişi kartı yok.", "err");
+      $("mergeSourceInfo").innerHTML = `<strong>${esc(p.full_name)}</strong> kartındaki tüm kayıtlar seçeceğiniz hedef kişiye taşınacak ve bu kart kaldırılacak.`;
+      $("mergeTargetSelect").innerHTML = others.map((o) =>
+        `<option value="${o.id}">${esc(o.full_name)}${o.role_or_team ? " — " + esc(o.role_or_team) : ""}</option>`
+      ).join("");
+      openModal("personaMergeModal");
+    };
+
+    const addNote = async () => {
+      const txt = $("personaNewNoteInput").value.trim();
+      if (!txt) return;
+      await api(`/api/personas/${pid}/notes`, { method: "POST", body: { note_text: txt } });
+      loadPersonaDetail(pid);
+      loadPersonas();
+      toast("Not eklendi", "ok");
+    };
+    $("btnAddPersonaManualNote").onclick = addNote;
+    $("personaNewNoteInput").onkeydown = (e) => { if (e.key === "Enter") addNote(); };
+
+    $("btnDeletePersona").onclick = async () => {
+      if (!confirm(`${p.full_name} kişi kartını ve notlarını silmek istiyor musunuz?`)) return;
+      await api(`/api/personas/${pid}`, { method: "DELETE" });
+      state.selectedPersonaId = null;
+      panel.innerHTML = emptyStateHtml("users", "Kişi silindi", "Soldan başka bir kişi seçebilirsiniz.");
+      loadPersonas();
+    };
+
+    panel.querySelectorAll("[data-tl-filter]").forEach((el) => {
+      el.onclick = () => { state.personaTimelineFilter = el.dataset.tlFilter; loadPersonaDetail(pid); };
+    });
+    panel.querySelectorAll("[data-jump-meeting]").forEach((el) => {
+      el.onclick = () => jumpToMeeting(+el.dataset.jumpMeeting);
+    });
+    panel.querySelectorAll("[data-del-pnote]").forEach((b) => {
+      b.onclick = async () => {
+        await api(`/api/persona-notes/${b.dataset.delPnote}`, { method: "DELETE" });
+        loadPersonaDetail(pid);
+        loadPersonas();
+      };
+    });
+  }
+
+  function openLlmModal(item) {
+    const isNew = !item;
+    state.editingLlmId = isNew ? null : item.id;
+    $("llmEditorTitle").textContent = isNew ? "Yeni LLM Konfigürasyonu" : `Düzenle: ${item.name}`;
+    const isActive = !isNew && state.config && item.id === state.config.active_llm_id;
+    $("llmEditorBadge").textContent = isActive ? "Bu konfigürasyon şu an aktif." : "";
+    $("cfgLlmName").value = isNew ? "" : (item.name || "");
+    $("cfgLlmProfile").value = isNew ? "ollama" : (item.profile || "ollama");
+    $("cfgLlmBaseUrl").value = isNew ? "" : (item.base_url || "");
+    $("cfgLlmModel").value = isNew ? "" : (item.model || "");
+    $("cfgLlmApiKey").value = "";
+    $("cfgClearApiKey").checked = false;
+    $("cfgApiKeyHint").textContent = (!isNew && item.api_key_set)
+      ? `Kayıtlı anahtar: ${item.api_key_hint}`
+      : "API anahtarı ayarlı değil";
+    $("cfgLlmTemp").value = isNew ? 0.2 : (item.temperature ?? 0.2);
+    $("cfgLlmJsonMode").checked = isNew ? true : (item.use_json_mode !== false);
+    $("llmTestResult").textContent = "";
+    openModal("llmConfigModal");
+    setTimeout(() => $("cfgLlmName").focus(), 40);
+  }
+
+  function renderLlmConfigsList() {
+    const box = $("llmConfigsList");
+    if (!box || !state.config) return;
+    const list = state.config.llm_configs || [];
+    const activeId = state.config.active_llm_id;
+    box.innerHTML = list.map((c) => {
+      const isActive = c.id === activeId;
+      return `
+      <div class="todo-item" style="align-items:center; ${isActive ? "border-color:rgba(34,197,94,0.38);" : ""}">
+        <div class="todo-body">
+          <div class="row" style="gap:7px;">
+            <span class="todo-title">${esc(c.name)}</span>
+            ${isActive ? `<span class="pill ok">${ic("check")} Aktif</span>` : ""}
+            ${c.api_key_set ? `<span class="pill">Key ✓</span>` : ""}
+          </div>
+          <div class="small dim mt-8 mono" style="word-break:break-all;">
+            ${esc(c.base_url || "(URL yok)")} · <strong>${esc(c.model || "(model yok)")}</strong> · temp ${c.temperature ?? 0.2}
+          </div>
+        </div>
+        <div class="row" style="flex-shrink:0;">
+          ${!isActive ? `<button type="button" class="btn btn-xs btn-success" data-llm-activate="${esc(c.id)}">${ic("check")} Aktif Yap</button>` : ""}
+          <button type="button" class="btn btn-xs" data-llm-test="${esc(c.id)}">${ic("bolt")} Test Et</button>
+          <button type="button" class="btn btn-xs" data-llm-edit="${esc(c.id)}">${ic("edit")} Düzenle</button>
+          <button type="button" class="icon-del" data-llm-del="${esc(c.id)}" ${list.length <= 1 ? "disabled" : ""} title="Sil">${ic("trash")}</button>
+        </div>
+      </div>`;
+    }).join("");
+
+    box.querySelectorAll("[data-llm-activate]").forEach((b) => {
+      b.onclick = async () => {
+        try {
+          await api(`/api/config/llm-configs/${encodeURIComponent(b.dataset.llmActivate)}/activate`, { method: "POST" });
+          await loadConfig();
+          toast("Aktif LLM konfigürasyonu değiştirildi", "ok");
+        } catch (e) { toast(e.message, "err"); }
+      };
+    });
+    box.querySelectorAll("[data-llm-edit]").forEach((b) => {
+      b.onclick = () => {
+        const item = (state.config.llm_configs || []).find((x) => x.id === b.dataset.llmEdit);
+        if (item) openLlmModal(item);
+      };
+    });
+    box.querySelectorAll("[data-llm-test]").forEach((b) => {
+      b.onclick = async () => {
+        const prev = b.innerHTML;
+        b.disabled = true;
+        b.textContent = "Test...";
+        try {
+          const res = await api("/api/config/test-llm", { method: "POST", body: { config_id: b.dataset.llmTest } });
+          if (res.ok) toast(`✓ Bağlantı başarılı (${res.latency_ms} ms) — ${res.model}`, "ok");
+          else toast(`Bağlantı başarısız: ${res.error}`, "err");
+        } catch (e) {
+          toast(`Hata: ${e.message}`, "err");
+        } finally {
+          b.disabled = false;
+          b.innerHTML = prev;
+        }
+      };
+    });
+    box.querySelectorAll("[data-llm-del]").forEach((b) => {
+      b.onclick = async () => {
+        if (!confirm("Bu LLM konfigürasyonunu silmek istiyor musunuz?")) return;
+        try {
+          await api(`/api/config/llm-configs/${encodeURIComponent(b.dataset.llmDel)}`, { method: "DELETE" });
+          if (state.editingLlmId === b.dataset.llmDel) state.editingLlmId = null;
+          await loadConfig();
+          toast("LLM konfigürasyonu silindi", "ok");
+        } catch (e) { toast(e.message, "err"); }
+      };
+    });
+  }
+
+  function autoResizeConsent() {
+    const el = $("consentTextInput");
+    if (!el) return;
+    el.style.height = "auto";
+    el.style.height = `${Math.max(el.scrollHeight, 64)}px`;
+    const cnt = $("consentCharCount");
+    if (cnt) cnt.textContent = `${el.value.length} / 3000 karakter`;
+  }
+
+  function renderGlossaryChips() {
+    const box = $("cfgGlossaryChips");
+    if (!box) return;
+    if (!state.glossaryTerms.length) {
+      box.innerHTML = `<span class="small dim">Henüz terim eklenmedi.</span>`;
+      return;
+    }
+    box.innerHTML = state.glossaryTerms.map((t, i) =>
+      `<span class="chip">${esc(t)} <button type="button" class="chip-del" data-del-gloss="${i}" title="Sil">×</button></span>`
+    ).join("");
+    box.querySelectorAll("[data-del-gloss]").forEach((b) => {
+      b.onclick = () => { state.glossaryTerms.splice(+b.dataset.delGloss, 1); renderGlossaryChips(); };
+    });
+  }
+
+  function addGlossaryFromInput() {
+    const inp = $("cfgGlossaryInput");
+    if (!inp) return;
+    const raw = inp.value;
+    const parts = raw.split(/[\n,;]/).map((s) => s.trim()).filter(Boolean);
+    for (const p of parts) {
+      if (!state.glossaryTerms.some((x) => x.toLowerCase() === p.toLowerCase())) {
+        state.glossaryTerms.push(p);
+      }
+    }
+    inp.value = "";
+    renderGlossaryChips();
+  }
+
+  // ============================================================ Event Bindings
+  function bindEvents() {
+    // Tema geçişi (Açık / Koyu)
+    $("btnThemeToggle").onclick = async () => {
+      const next = document.documentElement.dataset.theme === "light" ? "dark" : "light";
+      applyTheme(next);
+      try {
+        await api("/api/config", { method: "PUT", body: { ui: { theme: next } } });
+        if (state.config) (state.config.ui = state.config.ui || {}).theme = next;
+      } catch {}
+    };
+
+    // Rıza kartı (doğrudan düzenlenebilir, otomatik dikey genişler ve kaydedilir)
+    let consentSaveTimer = null;
+    $("consentTextInput").oninput = () => {
+      autoResizeConsent();
+      clearTimeout(consentSaveTimer);
+      consentSaveTimer = setTimeout(async () => {
+        const val = $("consentTextInput").value.slice(0, 3000);
+        try {
+          await api("/api/config", { method: "PUT", body: { consent_text: val } });
+          if (state.config) state.config.consent_text = val;
+        } catch {}
+      }, 600);
+    };
+    $("btnCopyConsent").onclick = () => copyText($("consentTextInput").value, $("btnCopyConsent"));
+    $("btnToggleConsent").onclick = () => {
+      const hidden = $("consentBody").classList.toggle("hidden");
+      $("btnToggleConsent").textContent = hidden ? "Genişlet" : "Daralt";
+      if (!hidden) autoResizeConsent();
+    };
+
+    $("btnRefreshDevices").onclick = loadDevices;
+
+    // Kayıt kaynağı (3 mod) seçimi
+    $("captureModeToggle").querySelectorAll("button").forEach((b) => {
+      b.onclick = () => {
+        if (state.sessionState === "recording") return;
+        setCaptureMode(b.dataset.mode);
+      };
+    });
+    $("btnCheckTeams").onclick = checkTeamsStatus;
+
+    // Stüdyo Alt Paneli (Canlı Akış / Hazır Metin Yapıştır) & Ses Cihazı Aç/Kapa
+    $("studioFeedToggle").querySelectorAll("button").forEach((b) => {
+      b.onclick = () => {
+        if (b.disabled) return;
+        setStudioFeedTab(b.dataset.feed);
+      };
+    });
+    $("btnToggleAudioDevices").onclick = () => {
+      const hidden = $("audioControlsWrap").classList.toggle("hidden");
+      $("btnToggleAudioDevices").setAttribute("aria-expanded", String(!hidden));
+    };
+    $("btnToggleAgenda").onclick = () => {
+      const hidden = $("agendaDrawer").classList.toggle("hidden");
+      $("btnToggleAgenda").setAttribute("aria-expanded", String(!hidden));
+    };
+    $("btnDismissMuteAlert").onclick = () => {
+      state.muteAlertDismissed = true;
+      $("micMuteAlert").classList.add("hidden");
+    };
+
+    // Ses dosyası sürükle-bırak & yükleme
+    const dz = $("audioDropzone");
+    const audioInp = $("audioUploadInput");
+    const updateAudioLabel = () => {
+      const f = audioInp.files && audioInp.files[0];
+      $("audioDropzoneLabel").textContent = f ? `Seçili dosya: ${f.name} (${(f.size / (1024 * 1024)).toFixed(1)} MB)` : "Ses dosyasını buraya sürükleyin veya seçmek için tıklayın";
+    };
+    audioInp.onchange = updateAudioLabel;
+    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("dragover"); };
+    dz.ondragleave = () => dz.classList.remove("dragover");
+    dz.ondrop = (e) => {
+      e.preventDefault();
+      dz.classList.remove("dragover");
+      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
+        audioInp.files = e.dataTransfer.files;
+        updateAudioLabel();
+      }
+    };
+    $("btnAnalyzeAudio").onclick = async () => {
+      const f = audioInp.files && audioInp.files[0];
+      if (!f) return toast("Lütfen önce bir ses dosyası seçin.", "err");
+      const fd = new FormData();
+      fd.append("file", f);
+      fd.append("pre_title", ($("preMeetingTitle")?.value || "").trim());
+      fd.append("agenda", ($("preMeetingAgenda")?.value || "").trim());
+      fd.append("expected_speakers", $("audioUploadSpeakers")?.value || "");
+      try {
+        const st = await api("/api/meetings/analyze-audio", { method: "POST", body: fd });
+        audioInp.value = "";
+        updateAudioLabel();
+        applyStatus(st);
+        toast("Ses dosyası bellekte işleniyor...", "info");
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    // Veritabanı anlık yedekleme
+    $("btnBackupNow").onclick = async () => {
+      try {
+        const res = await api("/api/backups/now", { method: "POST" });
+        toast(`Yedek alındı: ${res.backup.filename}`, "ok");
+        loadBackups();
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    // Katılımcı ekleme
+    $("addParticipantInput").onkeydown = (e) => {
+      if (e.key === "Enter") {
+        const name = e.target.value.trim();
+        if (name) {
+          if (!state.extraParticipants.includes(name)) state.extraParticipants.push(name);
+          state.selectedParticipants.add(name);
+          renderParticipantsPicker();
+        }
+        e.target.value = "";
+      }
+    };
+
+    // Kayıt kontrol
+    $("btnStartRec").onclick = async () => {
+      try {
+        const expSpk = $("expectedSpeakersSelect").value ? parseInt($("expectedSpeakersSelect").value, 10) : null;
+        const st = await api("/api/recording/start", {
+          method: "POST",
+          body: {
+            meeting_type: state.meetingType,
+            capture_mode: state.captureMode,
+            mic_device: $("quickMicSelect").value,
+            loopback_device: $("quickLoopSelect").value,
+            participants: state.captureMode === "audio_only" ? Array.from(state.selectedParticipants) : [],
+            expected_speakers: state.captureMode === "audio_only" ? expSpk : null,
+            pre_title: ($("preMeetingTitle")?.value || "").trim(),
+            agenda: ($("preMeetingAgenda")?.value || "").trim(),
+          },
+        });
+        applyStatus(st);
+        toast("Kayıt başladı", "ok");
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    $("btnPauseRec").onclick = async () => {
+      try {
+        const ep = state.isPaused ? "/api/recording/resume" : "/api/recording/pause";
+        const st = await api(ep, { method: "POST" });
+        applyStatus(st);
+        toast(st.paused ? "Kayıt duraklatıldı" : "Kayıt devam ediyor", "info");
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    $("btnStopRec").onclick = async () => {
+      try {
+        const st = await api("/api/recording/stop", { method: "POST" });
+        applyStatus(st);
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    $("btnReconnectAudio").onclick = async () => {
+      try {
+        await api("/api/recording/reconnect", { method: "POST" });
+        toast("Ses cihazları yeniden bağlandı", "ok");
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    $("btnAddBookmark").onclick = async () => {
+      try {
+        const note = $("bookmarkNoteInput").value.trim();
+        await api("/api/recording/bookmark", { method: "POST", body: { note } });
+        $("bookmarkNoteInput").value = "";
+        pollStatus();
+        toast("An işaretlendi ★", "ok");
+      } catch (e) { toast(e.message, "err"); }
+    };
+    $("bookmarkNoteInput").onkeydown = (e) => { if (e.key === "Enter") $("btnAddBookmark").click(); };
+
+    // Hazır metin analizi
+    $("btnAnalyzeText").onclick = async () => {
+      const text = $("pasteTranscriptInput").value.trim();
+      if (!text) return toast("Lütfen analiz edilecek metni yapıştırın.", "err");
+      try {
+        const st = await api("/api/meetings/analyze-text", {
+          method: "POST",
+          body: {
+            text,
+            meeting_type: state.meetingType,
+            pre_title: ($("preMeetingTitle")?.value || "").trim(),
+            agenda: ($("preMeetingAgenda")?.value || "").trim(),
+          },
+        });
+        $("pasteTranscriptInput").value = "";
+        applyStatus(st);
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    // Taslak kurtarma
+    $("btnRecoverDraft").onclick = async () => {
+      try { applyStatus(await api("/api/draft/recover", { method: "POST", body: { reanalyze: false } })); }
+      catch (e) { toast(e.message, "err"); }
+    };
+    $("btnReanalyzeDraft").onclick = async () => {
+      try { applyStatus(await api("/api/draft/recover", { method: "POST", body: { reanalyze: true } })); }
+      catch (e) { toast(e.message, "err"); }
+    };
+    $("btnDiscardPendingDraft").onclick = async () => {
+      if (!confirm("Yarım kalan taslak kalıcı olarak silinsin mi?")) return;
+      await api("/api/meetings/draft", { method: "DELETE" });
+      pollStatus();
+      toast("Taslak silindi", "ok");
+    };
+
+    // İnceleme Raporu düzenleme
+    $("reviewTitleInput").oninput = () => { if (state.report) { state.report.title = $("reviewTitleInput").value; scheduleDraftSave(); } };
+    $("reviewSummaryInput").oninput = () => { if (state.report) { state.report.summary = $("reviewSummaryInput").value; scheduleDraftSave(); } };
+    $("reviewAddTagInput").onkeydown = (e) => {
+      if (e.key === "Enter" && state.report) {
+        const val = e.target.value.trim().replace(/^#+/, "").toLowerCase().replace(/\s+/g, "-");
+        if (val && !(state.report.tags || []).includes(val)) {
+          (state.report.tags = state.report.tags || []).push(val);
+          renderReviewTags();
+          scheduleDraftSave();
+        }
+        e.target.value = "";
+      }
+    };
+    $("btnAddDecision").onclick = () => { (state.report.decisions = state.report.decisions || []).push({ decision_text: "", related_person: "" }); renderReviewDecisions(); };
+    $("btnAddReference").onclick = () => { (state.report.references = state.report.references || []).push(""); renderReviewReferences(); };
+    $("btnAddTodo").onclick = () => { (state.report.todos = state.report.todos || []).push({ title: "", context: "", owner_name: "", priority: "Orta", due_date: "" }); renderReviewTodos(); };
+    $("btnAddPersonaNote").onclick = () => { (state.report.persona_notes = state.report.persona_notes || []).push({ person_name: "", note_text: "" }); renderReviewPersonaNotes(); };
+
+    $("btnRetryAnalyze").onclick = async () => {
+      try {
+        state.reportLoadedForUuid = null;
+        applyStatus(await api("/api/recording/analyze", { method: "POST" }));
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    $("btnCopyMarkdown").onclick = async () => {
+      const res = await api("/api/meetings/format-minutes", { method: "POST", body: state.report || {} });
+      copyRichMinutes(res.html, res.markdown, $("btnCopyMarkdown"));
+    };
+    $("btnDownloadReviewMd").onclick = async () => {
+      const res = await api("/api/meetings/format-minutes", { method: "POST", body: state.report || {} });
+      const slug = (state.report?.title || "toplanti").replace(/[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ_-]+/g, "_").slice(0, 60);
+      downloadTextFile(res.markdown, `${slug}.md`, "text/markdown;charset=utf-8");
+    };
+    $("btnDownloadReviewHtml").onclick = async () => {
+      const res = await api("/api/meetings/format-minutes", { method: "POST", body: state.report || {} });
+      const slug = (state.report?.title || "toplanti").replace(/[^a-zA-Z0-9çğıöşüÇĞİÖŞÜ_-]+/g, "_").slice(0, 60);
+      const doc = `<!DOCTYPE html><html lang="tr"><head><meta charset="UTF-8"><title>${esc(state.report?.title || "Toplantı")}</title></head><body style="padding:24px;background:#ffffff;">${res.html}</body></html>`;
+      downloadTextFile(doc, `${slug}.html`, "text/html;charset=utf-8");
+    };
+
+    $("btnDiscardReport").onclick = async () => {
+      if (!confirm("Bu inceleme raporu kaydedilmeden kalıcı olarak silinsin mi?")) return;
+      await api("/api/meetings/draft", { method: "DELETE" });
+      pollStatus();
+      toast("Rapor silindi", "ok");
+    };
+
+    $("btnApplySpeakerMapping").onclick = async () => {
+      const mapping = {};
+      document.querySelectorAll("[data-map-spk]").forEach((inp) => {
+        const val = inp.value.trim();
+        if (val) mapping[inp.dataset.mapSpk] = val;
+      });
+      if (!Object.keys(mapping).length) return toast("En az bir konuşmacı için isim girin.", "err");
+      try {
+        const st = await api("/api/meetings/draft/remap-speakers", { method: "POST", body: { mapping } });
+        state.reportLoadedForUuid = null;
+        applyStatus(st);
+        toast("Konuşmacı eşleştirmeleri tüm rapora ve transkripte uygulandı", "ok");
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    $("btnConfirmSave").onclick = async () => {
+      try {
+        const res = await api("/api/meetings/confirm", {
+          method: "POST",
+          body: { report: state.report, save_transcript: $("reviewSaveTranscript").checked },
+        });
+        toast(`Toplantı kaydedildi (#${res.meeting_id})`, "ok");
+        pollStatus();
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    // Aksiyon Kutusu filtreleri
+    $("todoStatusFilter").onchange = loadTodos;
+    $("todoOwnerFilter").onchange = loadTodos;
+    $("todoAdoFilter").onchange = loadTodos;
+    $("todoPriorityFilter").onchange = loadTodos;
+    $("todoSelectAll").onchange = () => {
+      const checked = $("todoSelectAll").checked;
+      state.selectedTodoIds.clear();
+      document.querySelectorAll(".todo-chk").forEach((c) => {
+        c.checked = checked;
+        if (checked) state.selectedTodoIds.add(+c.dataset.id);
+      });
+    };
+    $("btnNewTodoToggle").onclick = () => $("newTodoForm").classList.toggle("hidden");
+    $("btnCancelNewTodo").onclick = () => $("newTodoForm").classList.add("hidden");
+    $("btnCreateTodo").onclick = async () => {
+      const title = $("newTodoTitle").value.trim();
+      if (!title) return toast("Başlık gerekli", "err");
+      await api("/api/todos", {
+        method: "POST",
+        body: {
+          title,
+          owner_name: $("newTodoOwner").value,
+          context: $("newTodoContext").value,
+          priority: $("newTodoPriority").value,
+          due_date: $("newTodoDueDate").value,
+        },
+      });
+      $("newTodoTitle").value = $("newTodoOwner").value = $("newTodoContext").value = $("newTodoDueDate").value = "";
+      $("newTodoPriority").value = "Orta";
+      $("newTodoForm").classList.add("hidden");
+      loadTodos();
+      toast("Aksiyon eklendi", "ok");
+    };
+
+    // ADO CSV Modal (seçili yoksa mevcut filtrelenmiş aksiyonları aktarır)
+    $("btnOpenAdoModal").onclick = () => {
+      if (state.selectedTodoIds.size > 0) {
+        openAdoModal(Array.from(state.selectedTodoIds), `${state.selectedTodoIds.size} seçili aksiyon`);
+      } else {
+        const filteredIds = (state.todos || []).map((t) => t.id);
+        openAdoModal(filteredIds, `${filteredIds.length} filtrelenmiş aksiyon`);
+      }
+    };
+    $("btnRefreshAdoPreview").onclick = refreshAdoPreview;
+    ["adoAreaInput", "adoIterationInput", "adoTagsInput", "adoIncludeMeetingTags", "adoIncludeAssigned", "adoOnlyNotExported"].forEach((id) => {
+      $(id).addEventListener("change", refreshAdoPreview);
+    });
+    $("btnDownloadAdoCsv").onclick = async () => {
+      try {
+        const res = await api("/api/todos/export-ado-csv", { method: "POST", body: adoModalPayload(), raw: true });
+        const blob = await res.blob();
+        const count = res.headers.get("X-Exported-Count") || "";
+        downloadBlob(blob, filenameFromResponse(res, "ado_pbi_import.csv"));
+        closeModal("adoModal");
+        toast(`${count} adet PBI CSV olarak indirildi`, "ok");
+        await loadConfig();
+        await loadTodos();
+        if (state.selectedMeetingId && state.memoryView === "meetings") {
+          loadMeetingDetail(state.selectedMeetingId);
+          loadMemory();
+        }
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    // Hafıza ortak arama (hem Toplantılar hem Tüm Aksiyonlar birlikte güncellenir)
+    const runUnifiedSearch = () => { loadMemory(); loadTodos(); };
+    $("memorySearchInput").oninput = () => { clearTimeout(state.searchTimer); state.searchTimer = setTimeout(runUnifiedSearch, 240); };
+    $("memorySearchInput").onkeydown = (e) => {
+      if (e.key === "Enter") { clearTimeout(state.searchTimer); runUnifiedSearch(); }
+      else if (e.key === "Escape") { $("btnMemoryClear").click(); }
+    };
+    $("btnMemorySearch").onclick = () => { clearTimeout(state.searchTimer); runUnifiedSearch(); };
+    $("btnMemoryClear").onclick = () => {
+      $("memorySearchInput").value = "";
+      state.selectedTag = "";
+      if ($("todoOwnerFilter")) $("todoOwnerFilter").value = "";
+      if ($("todoAdoFilter")) $("todoAdoFilter").value = "";
+      runUnifiedSearch();
+    };
+    $("memoryShowArchived").onchange = loadMemory;
+
+    $("btnOpenParquetExport").onclick = () => {
+      if (state.selectedMeetingId) openParquetExportModal("meeting", String(state.selectedMeetingId));
+      else openParquetExportModal("all", "");
+    };
+    $("pqScope").onchange = updatePqParamVisibility;
+    $("btnRunParquetExport").onclick = async () => {
+      const scope = $("pqScope").value;
+      const body = {
+        scope,
+        meeting_id: scope === "meeting" ? state.selectedMeetingId : null,
+        year_month: scope === "month" ? $("pqParamInput").value.trim() : null,
+        year: scope === "year" ? $("pqParamInput").value.trim() : null,
+        include_transcript: $("pqIncludeTranscript").checked,
+        include_persona_notes: $("pqIncludePersona").checked,
+        after: $("pqAfter").value,
+      };
+      try {
+        const res = await api("/api/archive/export", { method: "POST", body, raw: true });
+        const blob = await res.blob();
+        downloadBlob(blob, filenameFromResponse(res, "toplantilar.parquet"));
+        closeModal("parquetExportModal");
+        toast(`${res.headers.get("X-Exported-Count") || ""} toplantı Parquet olarak indirildi`, "ok");
+        loadMemory();
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    $("btnOpenParquetImport").onclick = () => { $("pqImportFile").value = ""; openModal("parquetImportModal"); };
+    $("btnRunParquetImport").onclick = async () => {
+      const file = $("pqImportFile").files[0];
+      if (!file) return toast("Lütfen bir .parquet dosyası seçin.", "err");
+      const fd = new FormData();
+      fd.append("file", file);
+      fd.append("overwrite", $("pqImportOverwrite").checked ? "true" : "false");
+      try {
+        const r = await api("/api/archive/import", { method: "POST", body: fd });
+        closeModal("parquetImportModal");
+        toast(`İçe aktarıldı: ${r.imported} yeni, ${r.replaced} güncellendi, ${r.skipped} atlandı`, "ok");
+        loadMemory();
+        loadPersonas();
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    // Personalar
+    $("personaSearchInput").oninput = renderPersonasList;
+    $("btnToggleNewPersona").onclick = () => $("newPersonaForm").classList.toggle("hidden");
+    $("btnCancelNewPersona").onclick = () => $("newPersonaForm").classList.add("hidden");
+    $("btnCreatePersona").onclick = async () => {
+      const name = $("newPersonaName").value.trim();
+      if (!name) return toast("Ad Soyad gerekli", "err");
+      try {
+        const res = await api("/api/personas", {
+          method: "POST",
+          body: {
+            full_name: name,
+            role_or_team: $("newPersonaRole").value,
+            email: $("newPersonaEmail").value,
+            aliases: $("newPersonaAliases").value,
+          },
+        });
+        $("newPersonaName").value = $("newPersonaRole").value = $("newPersonaEmail").value = $("newPersonaAliases").value = "";
+        $("newPersonaForm").classList.add("hidden");
+        await loadPersonas();
+        loadPersonaDetail(res.id);
+        toast("Kişi oluşturuldu", "ok");
+      } catch (e) { toast(e.message, "err"); }
+    };
+    $("btnOpenBulkPersona").onclick = () => { $("bulkPersonaInput").value = ""; openModal("personaBulkModal"); };
+    $("btnRunBulkPersona").onclick = async () => {
+      const text = $("bulkPersonaInput").value.trim();
+      if (!text) return toast("Lütfen en az bir kişi satırı girin.", "err");
+      try {
+        const r = await api("/api/personas/bulk", { method: "POST", body: { text } });
+        closeModal("personaBulkModal");
+        await loadPersonas();
+        toast(`${r.created} yeni kişi eklendi, ${r.updated} güncellendi`, "ok");
+      } catch (e) { toast(e.message, "err"); }
+    };
+    $("btnConfirmMergePersona").onclick = async () => {
+      const targetId = parseInt($("mergeTargetSelect").value, 10);
+      if (!state.selectedPersonaId || !targetId) return;
+      try {
+        const r = await api(`/api/personas/${state.selectedPersonaId}/merge`, { method: "POST", body: { target_id: targetId } });
+        closeModal("personaMergeModal");
+        toast(`"${r.merged_from}" → "${r.merged_into}" ile birleştirildi`, "ok");
+        await loadPersonas();
+        loadPersonaDetail(targetId);
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    // Ayarlar
+    $("btnToggleAllSettings").onclick = () => {
+      const items = Array.from(document.querySelectorAll("#tab-settings details.settings-acc"));
+      const shouldOpen = items.some((d) => !d.open);
+      items.forEach((d) => { d.open = shouldOpen; });
+      $("btnToggleAllSettings").textContent = shouldOpen ? "Tümünü Kapat" : "Tümünü Aç";
+    };
+    $("btnNewLlmConfig").onclick = () => openLlmModal(null);
+    $("cfgLlmProfile").onchange = () => {
+      const prof = state.profiles[$("cfgLlmProfile").value];
+      if (prof) {
+        $("cfgLlmBaseUrl").value = prof.base_url || "";
+        if (prof.model) $("cfgLlmModel").value = prof.model;
+        if (!$("cfgLlmName").value.trim()) $("cfgLlmName").value = prof.label || "";
+      }
+    };
+    $("btnAddGlossaryTerm").onclick = addGlossaryFromInput;
+    $("cfgGlossaryInput").onkeydown = (e) => {
+      if (e.key === "Enter" || e.key === ",") { e.preventDefault(); addGlossaryFromInput(); }
+    };
+
+    function collectLlmEditorPayload() {
+      return {
+        id: state.editingLlmId || "",
+        name: $("cfgLlmName").value.trim(),
+        profile: $("cfgLlmProfile").value,
+        base_url: $("cfgLlmBaseUrl").value.trim(),
+        model: $("cfgLlmModel").value.trim(),
+        api_key: $("cfgLlmApiKey").value,
+        clear_api_key: $("cfgClearApiKey").checked,
+        temperature: parseFloat($("cfgLlmTemp").value || "0.2"),
+        use_json_mode: $("cfgLlmJsonMode").checked,
+      };
+    }
+
+    async function saveLlmConfig(setActive) {
+      const entry = collectLlmEditorPayload();
+      if (!entry.name) return toast("Konfigürasyon adı gerekli", "err");
+      if (!entry.base_url) return toast("Base URL gerekli", "err");
+      try {
+        const res = await api("/api/config/llm-configs", { method: "POST", body: { config: entry, set_active: setActive } });
+        state.editingLlmId = res.saved_id;
+        closeModal("llmConfigModal");
+        await loadConfig();
+        toast(setActive ? `"${entry.name}" kaydedildi ve aktif yapıldı` : `"${entry.name}" kaydedildi`, "ok");
+      } catch (e) { toast(e.message, "err"); }
+    }
+
+    $("btnSaveLlmConfig").onclick = () => saveLlmConfig(false);
+    $("btnSaveActiveLlmConfig").onclick = () => saveLlmConfig(true);
+
+    function collectSettingsPayload() {
+      return {
+        ado: {
+          area_path: $("cfgAdoArea").value.trim(),
+          iteration_path: $("cfgAdoIteration").value.trim(),
+          default_tags: $("cfgAdoTags").value.trim(),
+          include_meeting_tags: $("cfgAdoIncludeMeetingTags").checked,
+          include_assigned_to: $("cfgAdoIncludeAssigned").checked,
+        },
+        audio: {
+          mic_device: $("cfgAudioMic").value,
+          loopback_device: $("cfgAudioLoop").value,
+          whisper_model: $("cfgWhisperModel").value,
+          language: $("cfgAudioLang").value,
+          chunk_seconds: parseInt($("cfgChunkSec").value || "45", 10),
+          save_transcript: $("cfgSaveTranscript").checked,
+          enable_diarization: $("cfgEnableDiarization").checked,
+        },
+        user_name: $("cfgUserName").value.trim(),
+        glossary: state.glossaryTerms.join(", "),
+      };
+    }
+
+    $("btnSaveSettings").onclick = async () => {
+      try {
+        await api("/api/config", { method: "PUT", body: collectSettingsPayload() });
+        await loadConfig();
+        toast("Ayarlar kaydedildi", "ok");
+      } catch (e) { toast(e.message, "err"); }
+    };
+
+    $("btnTestLlm").onclick = async () => {
+      const out = $("llmTestResult");
+      out.textContent = "LLM bağlantısı test ediliyor...";
+      out.style.color = "var(--text-muted)";
+      try {
+        const res = await api("/api/config/test-llm", {
+          method: "POST",
+          body: { config_id: state.editingLlmId || null, llm: collectLlmEditorPayload() },
+        });
+        if (res.ok) {
+          out.textContent = `✓ Bağlantı başarılı (${res.latency_ms} ms) — Model: ${res.model} — Yanıt: "${res.reply}"`;
+          out.style.color = "#4ade80";
+        } else {
+          out.textContent = `✕ Bağlantı başarısız: ${res.error}`;
+          out.style.color = "#fb7185";
+        }
+      } catch (e) {
+        out.textContent = `✕ Hata: ${e.message}`;
+        out.style.color = "#fb7185";
+      }
+    };
+
+    $("btnFactoryReset").onclick = async () => {
+      const confirmText = $("resetConfirmInput").value.trim();
+      if (confirmText !== "SIFIRLA") return toast("Onaylamak için kutuya SIFIRLA yazın.", "err");
+      try {
+        await api("/api/system/factory-reset", { method: "POST", body: { confirm: confirmText, mode: $("resetMode").value } });
+        $("resetConfirmInput").value = "";
+        state.selectedMeetingId = null;
+        state.selectedPersonaId = null;
+        toast("Sıfırlama tamamlandı", "ok");
+        await loadConfig();
+        await pollStatus();
+      } catch (e) { toast(e.message, "err"); }
+    };
+  }
+
+  // ============================================================ Init
+  async function boot() {
+    try { applyTheme(localStorage.getItem("ma_theme") || "dark"); } catch {}
+    initTabs();
+    bindEvents();
+    await Promise.all([loadConfig(), loadDevices(), pollStatus()]);
+    connectWs();
+    state.pollTimer = setInterval(pollStatus, 1800);
+  }
+
+  document.addEventListener("DOMContentLoaded", boot);
+})();

@@ -1,0 +1,1109 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>KâTip</title>
+  <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Özel Inline SVG İkon Kütüphanesi (%100 Offline / CDN'siz) -->
+  <svg xmlns="http://www.w3.org/2000/svg" style="display:none;">
+    <symbol id="ic-mic" viewBox="0 0 24 24"><rect x="9" y="2" width="6" height="12" rx="3"/><path d="M5 10a7 7 0 0 0 14 0"/><path d="M12 19v3"/><path d="M8 22h8"/></symbol>
+    <symbol id="ic-headphones" viewBox="0 0 24 24"><path d="M3 18v-6a9 9 0 0 1 18 0v6"/><path d="M21 19a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3z"/><path d="M3 19a2 2 0 0 0 2 2h1a2 2 0 0 0 2-2v-3a2 2 0 0 0-2-2H3z"/></symbol>
+    <symbol id="ic-wave" viewBox="0 0 24 24"><path d="M2 12h2"/><path d="M6 8v8"/><path d="M10 4v16"/><path d="M14 7v10"/><path d="M18 9v6"/><path d="M22 12h-2"/></symbol>
+    <symbol id="ic-record" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="ic-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="ic-pause" viewBox="0 0 24 24"><rect x="6" y="4" width="4" height="16" rx="1"/><rect x="14" y="4" width="4" height="16" rx="1"/></symbol>
+    <symbol id="ic-play" viewBox="0 0 24 24"><polygon points="6 4 20 12 6 20 6 4"/></symbol>
+    <symbol id="ic-bookmark" viewBox="0 0 24 24"><path d="M19 21l-7-5-7 5V5a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z"/></symbol>
+    <symbol id="ic-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></symbol>
+    <symbol id="ic-check" viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"/></symbol>
+    <symbol id="ic-check-circle" viewBox="0 0 24 24"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></symbol>
+    <symbol id="ic-shield" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="M9 12l2 2 4-4"/></symbol>
+    <symbol id="ic-refresh" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></symbol>
+    <symbol id="ic-sparkles" viewBox="0 0 24 24"><path d="M12 3l1.8 4.8L19 9.5l-4.8 1.8L12 16l-1.8-4.7L5 9.5l5.2-1.7z"/><path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9z"/></symbol>
+    <symbol id="ic-inbox" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11L2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+    <symbol id="ic-calendar" viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></symbol>
+    <symbol id="ic-folder" viewBox="0 0 24 24"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/></symbol>
+    <symbol id="ic-users" viewBox="0 0 24 24"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></symbol>
+    <symbol id="ic-user" viewBox="0 0 24 24"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+    <symbol id="ic-settings" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></symbol>
+    <symbol id="ic-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></symbol>
+    <symbol id="ic-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></symbol>
+    <symbol id="ic-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></symbol>
+    <symbol id="ic-trash" viewBox="0 0 24 24"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></symbol>
+    <symbol id="ic-plus" viewBox="0 0 24 24"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></symbol>
+    <symbol id="ic-save" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2z"/><polyline points="17 21 17 13 7 13 7 21"/><polyline points="7 3 7 8 15 8"/></symbol>
+    <symbol id="ic-doc" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></symbol>
+    <symbol id="ic-tag" viewBox="0 0 24 24"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></symbol>
+    <symbol id="ic-bolt" viewBox="0 0 24 24"><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/></symbol>
+    <symbol id="ic-alert" viewBox="0 0 24 24"><path d="M10.29 3.86L1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></symbol>
+    <symbol id="ic-book" viewBox="0 0 24 24"><path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20"/><path d="M6.5 2H20v20H6.5A2.5 2.5 0 0 1 4 19.5v-15A2.5 2.5 0 0 1 6.5 2z"/></symbol>
+    <symbol id="ic-x" viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></symbol>
+    <symbol id="ic-table" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="2"/><line x1="3" y1="9" x2="21" y2="9"/><line x1="3" y1="15" x2="21" y2="15"/><line x1="9" y1="3" x2="9" y2="21"/></symbol>
+    <symbol id="ic-cpu" viewBox="0 0 24 24"><rect x="4" y="4" width="16" height="16" rx="2"/><rect x="9" y="9" width="6" height="6"/><line x1="9" y1="1" x2="9" y2="4"/><line x1="15" y1="1" x2="15" y2="4"/><line x1="9" y1="20" x2="9" y2="23"/><line x1="15" y1="20" x2="15" y2="23"/><line x1="20" y1="9" x2="23" y2="9"/><line x1="20" y1="14" x2="23" y2="14"/><line x1="1" y1="9" x2="4" y2="9"/><line x1="1" y1="14" x2="4" y2="14"/></symbol>
+    <symbol id="ic-chevron" viewBox="0 0 24 24"><polyline points="6 9 12 15 18 9"/></symbol>
+    <symbol id="ic-edit" viewBox="0 0 24 24"><path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/><path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/></symbol>
+    <symbol id="ic-merge" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M6 21V9a9 9 0 0 0 9 9"/></symbol>
+    <symbol id="ic-mail" viewBox="0 0 24 24"><path d="M4 4h16c1.1 0 2 .9 2 2v12c0 1.1-.9 2-2 2H4c-1.1 0-2-.9-2-2V6c0-1.1.9-2 2-2z"/><polyline points="22,6 12,13 2,6"/></symbol>
+    <symbol id="ic-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></symbol>
+    <symbol id="ic-moon" viewBox="0 0 24 24"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></symbol>
+  </svg>
+
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-logo" aria-hidden="true">
+        <img src="/favicon.svg" alt="" class="brand-svg" />
+        <span class="brand-dot" id="brandDot"></span>
+      </span>
+      <span class="brand-wordmark"><span class="brand-kt">K</span>â<span class="brand-kt">T</span>ip</span>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab-btn active" data-tab="meeting">
+        <svg class="ic"><use href="#ic-mic"/></svg> Toplantı
+      </button>
+      <button class="tab-btn" data-tab="memory">
+        <svg class="ic"><use href="#ic-folder"/></svg> Hafıza
+      </button>
+      <button class="tab-btn" data-tab="personas">
+        <svg class="ic"><use href="#ic-users"/></svg> Personalar
+      </button>
+      <button class="tab-btn" data-tab="settings">
+        <svg class="ic"><use href="#ic-settings"/></svg> Ayarlar
+      </button>
+    </nav>
+
+    <div class="topbar-meta">
+      <button class="btn btn-sm" id="btnThemeToggle" title="Temayı değiştir (Açık / Koyu)">
+        <svg class="ic ic-sm" id="themeToggleIcon"><use href="#ic-sun"/></svg>
+        <span id="themeToggleLabel">Açık Mod</span>
+      </button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- ==================== SEKME 1: TOPLANTI & İNCELEME ==================== -->
+    <section class="tab-panel active" id="tab-meeting">
+      <!-- Taslak Kurtarma Banner'ı -->
+      <div class="banner warn hidden" id="draftRecoveryBanner">
+        <div class="row">
+          <span class="section-icon warn"><svg class="ic"><use href="#ic-alert"/></svg></span>
+          <div>
+            <strong>Yarım kalmış toplantı taslağı bulundu</strong>
+            <div class="small muted" id="draftRecoveryInfo"></div>
+          </div>
+        </div>
+        <div class="row">
+          <button class="btn btn-primary btn-sm" id="btnRecoverDraft"><svg class="ic ic-sm"><use href="#ic-refresh"/></svg> Taslağı Kurtar</button>
+          <button class="btn btn-sm" id="btnReanalyzeDraft"><svg class="ic ic-sm"><use href="#ic-sparkles"/></svg> Yeniden Analiz Et</button>
+          <button class="btn btn-danger btn-sm" id="btnDiscardPendingDraft"><svg class="ic ic-sm"><use href="#ic-trash"/></svg> Sil</button>
+        </div>
+      </div>
+
+      <!-- Kayıt Kontrol Alanı — Hibrit 1C: Tek Parça Birleşik Stüdyo (idle / recording) -->
+      <div class="studio-shell" id="recordingCard">
+        <!-- 1. Üst Seçim Satırı: 3 Yatay Kayıt Kaynağı Kartı -->
+        <div class="mode-cards-grid" id="captureModeToggle" role="radiogroup" aria-label="Kayıt Kaynağı">
+          <button type="button" class="mode-card active" data-mode="teams_rtt" title="En hızlı: Teams RTT/Canlı Altyazı'dan doğrudan kişi adı + metin">
+            <div class="mode-card-top">
+              <span class="mode-card-title"><svg class="ic ic-sm"><use href="#ic-users"/></svg> Teams Canlı (RTT)</span>
+              <span class="mode-card-check" aria-hidden="true"><svg class="ic ic-sm"><use href="#ic-check"/></svg></span>
+            </div>
+            <div class="mode-card-desc">Doğrudan kişi adı + en hızlı canlı metin</div>
+          </button>
+          <button type="button" class="mode-card" data-mode="teams_hybrid" title="Hibrit: Kişi adı Teams'ten, yüksek kaliteli Türkçe metin lokal Whisper'dan">
+            <div class="mode-card-top">
+              <span class="mode-card-title"><svg class="ic ic-sm"><use href="#ic-sparkles"/></svg> Teams + Whisper</span>
+              <span class="mode-card-check" aria-hidden="true"><svg class="ic ic-sm"><use href="#ic-check"/></svg></span>
+            </div>
+            <div class="mode-card-desc">Kişi adı Teams'ten, yüksek kaliteli ses lokalden</div>
+          </button>
+          <button type="button" class="mode-card" data-mode="audio_only" title="Teams dışı / yüz yüze: sherpa-onnx konuşmacı ayrımı + lokal Whisper">
+            <div class="mode-card-top">
+              <span class="mode-card-title"><svg class="ic ic-sm"><use href="#ic-mic"/></svg> Yalnızca Ses</span>
+              <span class="mode-card-check" aria-hidden="true"><svg class="ic ic-sm"><use href="#ic-check"/></svg></span>
+            </div>
+            <div class="mode-card-desc">Yüz yüze veya Teams dışı toplantılar için</div>
+          </button>
+        </div>
+
+        <!-- 2. Tek Parça Birleşik Stüdyo & Canlı Akış Kartı -->
+        <div class="card studio-unified-card">
+          <!-- Üst Yarı: Merkezî Minimal Stüdyo Sahnesi -->
+          <div class="studio-hero studio-hero-centered" id="studioHero">
+            <div class="wave-bars wave-bars-lg" id="waveBars" aria-hidden="true">
+              <span></span><span></span><span></span><span></span><span></span><span></span>
+              <span></span><span></span><span></span><span></span><span></span>
+            </div>
+
+            <div class="studio-timer-block">
+              <div class="timer-display" id="timerDisplay">00:00:00</div>
+              <div class="small dim" id="recMetaInfo">Kayıt için hazır</div>
+            </div>
+
+            <div class="studio-action-row">
+              <button class="btn btn-record btn-lg btn-pill" id="btnStartRec">
+                <svg class="ic"><use href="#ic-record"/></svg> Kaydı Başlat
+              </button>
+              <button class="btn btn-lg btn-pill hidden" id="btnPauseRec" title="Kaydı geçici olarak duraklat veya devam ettir">
+                <svg class="ic" id="pauseRecIcon"><use href="#ic-pause"/></svg> <span id="pauseRecLabel">Duraklat</span>
+              </button>
+              <button class="btn btn-danger btn-lg btn-pill hidden" id="btnStopRec">
+                <svg class="ic"><use href="#ic-stop"/></svg> Kaydı Durdur &amp; Analiz Et
+              </button>
+              <button class="btn btn-sm hidden" id="btnReconnectAudio">
+                <svg class="ic ic-sm"><use href="#ic-refresh"/></svg> Yeniden Bağla
+              </button>
+            </div>
+
+            <!-- İnce Inline Durum & Ses Hapları -->
+            <div class="studio-inline-pills">
+              <div class="inline-status-pill" id="teamsStatusBox">
+                <span class="pill" id="teamsStatusPill">Kontrol ediliyor...</span>
+                <span class="small muted inline-status-detail" id="teamsStatusText">Teams penceresi aranıyor</span>
+                <button class="btn btn-xs btn-ghost" id="btnCheckTeams" title="Teams penceresini kontrol et">
+                  <svg class="ic ic-sm"><use href="#ic-refresh"/></svg>
+                </button>
+              </div>
+
+              <div class="inline-audio-pills hidden" id="audioStatusPills">
+                <span class="inline-metric-pill" title="Mikrofon seviyesi">
+                  <svg class="ic ic-sm" style="color:var(--accent-hover);"><use href="#ic-mic"/></svg>
+                  <span>Mikrofon</span>
+                  <span class="mini-vu-track"><span class="vu-fill" id="vuMicMiniBar"></span></span>
+                  <span class="mono small muted" id="vuMicMiniVal">0%</span>
+                </span>
+                <span class="inline-metric-pill" title="Sistem sesi seviyesi">
+                  <svg class="ic ic-sm" style="color:var(--text-muted);"><use href="#ic-headphones"/></svg>
+                  <span>Sistem Sesi</span>
+                  <span class="mini-vu-track"><span class="vu-fill" id="vuLoopMiniBar"></span></span>
+                  <span class="mono small muted" id="vuLoopMiniVal">0%</span>
+                </span>
+                <button type="button" class="btn btn-xs" id="btnToggleAudioDevices" aria-expanded="false">
+                  <span>Cihaz Seç</span>
+                  <svg class="ic ic-sm"><use href="#ic-chevron"/></svg>
+                </button>
+              </div>
+
+              <button type="button" class="btn btn-xs" id="btnToggleAgenda" aria-expanded="false" title="Toplantı öncesi başlık ve gündem notu ekleyin (LLM özetini güçlendirir)">
+                <svg class="ic ic-sm"><use href="#ic-doc"/></svg>
+                <span id="agendaToggleLabel">Gündem / Başlık</span>
+              </button>
+            </div>
+
+            <!-- Açılır Toplantı Öncesi Başlık & Gündem Çekmecesi -->
+            <div class="studio-drawer hidden" id="agendaDrawer">
+              <div class="channel-card">
+                <div class="grid-2">
+                  <label class="field">
+                    Toplantı Başlığı (opsiyonel)
+                    <input type="text" id="preMeetingTitle" placeholder="Örn: Q3 Veri Platformu Planlama" />
+                  </label>
+                  <label class="field">
+                    Gündem / Odak Noktaları (opsiyonel)
+                    <input type="text" id="preMeetingAgenda" placeholder="Örn: Snowflake geçiş takvimi, maliyet onayı, sorumlu atamaları" />
+                  </label>
+                </div>
+              </div>
+            </div>
+
+            <!-- Açılır Ses Cihazı Seçici (yalnızca ses yakalayan modlarda, istendiğinde açılır) -->
+            <div class="studio-drawer hidden" id="audioControlsWrap">
+              <div class="channel-grid" id="quickDeviceRow">
+                <div class="channel-card">
+                  <div class="row-between small">
+                    <span class="row" style="gap:6px;"><svg class="ic ic-sm" style="color:var(--accent-hover);"><use href="#ic-mic"/></svg> Mikrofon <strong>[Ben]</strong></span>
+                    <span class="mono muted" id="vuMicVal">0%</span>
+                  </div>
+                  <select id="quickMicSelect"><option value="">Windows Varsayılan Mikrofon</option></select>
+                  <div class="vu-track"><div class="vu-fill" id="vuMicBar"></div></div>
+                </div>
+
+                <div class="channel-card">
+                  <div class="row-between small">
+                    <span class="row" style="gap:6px;"><svg class="ic ic-sm" style="color:var(--text-muted);"><use href="#ic-headphones"/></svg> Sistem Sesi <strong>[Karşı Taraf]</strong></span>
+                    <div class="row" style="gap:6px;">
+                      <span class="mono muted" id="vuLoopVal">0%</span>
+                      <button class="btn btn-xs btn-ghost" id="btnRefreshDevices" title="Ses cihazlarını yenile">
+                        <svg class="ic ic-sm"><use href="#ic-refresh"/></svg>
+                      </button>
+                    </div>
+                  </div>
+                  <select id="quickLoopSelect"><option value="">Windows Varsayılan Çıkış</option></select>
+                  <div class="vu-track"><div class="vu-fill" id="vuLoopBar"></div></div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Teams Dışı (audio_only) Opsiyonel Kişi Sayısı & Katılımcılar -->
+            <div class="studio-drawer hidden" id="participantsBox">
+              <div class="status-strip" style="flex-direction:column; align-items:stretch; margin-bottom:0;">
+                <div class="row-between">
+                  <span class="small muted row" style="gap:6px;">
+                    <svg class="ic ic-sm"><use href="#ic-users"/></svg>
+                    Opsiyonel: Beklenen kişi sayısı &amp; katılımcılar
+                  </span>
+                  <select id="expectedSpeakersSelect" style="width:180px; padding:5px 8px; font-size:12px;">
+                    <option value="">Kişi Sayısı: Otomatik</option>
+                    <option value="2">2 Kişi</option>
+                    <option value="3">3 Kişi</option>
+                    <option value="4">4 Kişi</option>
+                    <option value="5">5 Kişi</option>
+                    <option value="6">6+ Kişi</option>
+                  </select>
+                </div>
+                <div class="row mt-8">
+                  <div class="chips" id="participantsChips"></div>
+                  <input type="text" id="addParticipantInput" placeholder="+ katılımcı ekle (Enter)" style="width:185px; padding:5px 9px; font-size:12px;" />
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Alt Yarı: Aynı Kartın İçinde Bütünleşik Canlı Akış & Hazır Metin -->
+          <div class="studio-feed-zone" id="studioFeedZone">
+            <div class="studio-feed-header">
+              <div class="meeting-type-toggle" id="studioFeedToggle">
+                <button type="button" class="active" data-feed="live">
+                  <svg class="ic ic-sm"><use href="#ic-wave"/></svg> Canlı Akış
+                </button>
+                <button type="button" data-feed="paste" id="btnFeedTabPaste">
+                  <svg class="ic ic-sm"><use href="#ic-sparkles"/></svg> Hazır Metin
+                </button>
+                <button type="button" data-feed="audio" id="btnFeedTabAudio">
+                  <svg class="ic ic-sm"><use href="#ic-upload"/></svg> Ses Dosyası
+                </button>
+              </div>
+
+              <div class="studio-bookmark-bar" id="studioBookmarkBar">
+                <input type="text" id="bookmarkNoteInput" placeholder="Önemli an notu ekle (Ctrl+Shift+B)..." disabled />
+                <button class="btn btn-primary btn-sm" id="btnAddBookmark" disabled>
+                  <svg class="ic ic-sm"><use href="#ic-bookmark"/></svg> İşaretle
+                </button>
+              </div>
+            </div>
+
+            <!-- Canlı Akış İçeriği -->
+            <div id="liveSection">
+              <div class="banner warn hidden" id="micMuteAlert" style="padding:9px 14px; margin-bottom:10px;">
+                <span class="small row" style="gap:7px;">
+                  <svg class="ic ic-sm"><use href="#ic-alert"/></svg>
+                  <strong>Mikrofonunuz kapalı (mute) görünüyor</strong> — uzun süredir ses seviyesi %0.
+                </span>
+                <button type="button" class="btn btn-xs btn-ghost" id="btnDismissMuteAlert">Kapat</button>
+              </div>
+              <div class="chips mb-8" id="bookmarksList"></div>
+              <div class="live-box studio-live-box" id="liveTailBox">
+                <div class="live-empty-state">
+                  <span class="live-empty-icon"><svg class="ic"><use href="#ic-wave"/></svg></span>
+                  <div>
+                    <div class="live-empty-title">Kayıt başladığında konuşmacılar ve metinler burada canlı akacak</div>
+                    <div class="small dim">Kayıt sırasında önemli anları yukarıdaki kutudan veya <code>Ctrl+Shift+B</code> ile işaretleyebilirsiniz.</div>
+                  </div>
+                </div>
+              </div>
+              <div class="small warn mt-8 hidden" id="recWarnings"></div>
+            </div>
+
+            <!-- Hazır Metin Yapıştır İçeriği -->
+            <div class="hidden" id="pasteTranscriptDetails">
+              <textarea id="pasteTranscriptInput" rows="5" placeholder="[Ben]: Merhaba, bugün sprint hedeflerini konuşalım..."></textarea>
+              <div class="row mt-8" style="justify-content:flex-end;">
+                <button class="btn btn-primary btn-sm" id="btnAnalyzeText">
+                  <svg class="ic ic-sm"><use href="#ic-sparkles"/></svg> Metni LLM ile Analiz Et
+                </button>
+              </div>
+            </div>
+
+            <!-- Ses Dosyası Yükle İçeriği -->
+            <div class="hidden" id="audioUploadDetails">
+              <label class="audio-dropzone" id="audioDropzone">
+                <input type="file" id="audioUploadInput" accept=".wav,.mp3,.m4a,.ogg,.flac,.webm,.mp4,audio/*" class="hidden" />
+                <span class="live-empty-icon"><svg class="ic"><use href="#ic-upload"/></svg></span>
+                <div>
+                  <div class="live-empty-title" id="audioDropzoneLabel">Ses dosyasını buraya sürükleyin veya seçmek için tıklayın</div>
+                  <div class="small dim">.wav, .mp3, .m4a, .ogg, .flac desteklenir · Yalnızca RAM'de çözülür, diske kaydedilmez.</div>
+                </div>
+              </label>
+              <div class="row-between mt-12">
+                <select id="audioUploadSpeakers" style="width:190px; padding:6px 9px; font-size:12px;">
+                  <option value="">Kişi Sayısı: Otomatik</option>
+                  <option value="2">2 Kişi</option>
+                  <option value="3">3 Kişi</option>
+                  <option value="4">4 Kişi</option>
+                  <option value="5">5 Kişi</option>
+                  <option value="6">6+ Kişi</option>
+                </select>
+                <button class="btn btn-primary btn-sm" id="btnAnalyzeAudio">
+                  <svg class="ic ic-sm"><use href="#ic-sparkles"/></svg> Ses Dosyasını Analiz Et
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- İşleniyor Kartı (transcribing / analyzing) -->
+      <div class="card hidden" id="processingCard">
+        <div class="row">
+          <span class="spinner"></span>
+          <div>
+            <strong id="processingTitle">İşleniyor...</strong>
+            <div class="small muted" id="processingSub">Lütfen bekleyin.</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- İnceleme Raporu (Human-in-the-Loop, state == review) -->
+      <div class="hidden" id="reviewSection">
+        <div class="banner danger hidden" id="reviewErrorBanner">
+          <div class="row">
+            <span class="section-icon danger"><svg class="ic"><use href="#ic-alert"/></svg></span>
+            <div>
+              <strong>LLM analizi tamamlanamadı</strong>
+              <div class="small" id="reviewErrorMsg"></div>
+            </div>
+          </div>
+          <button class="btn btn-sm" id="btnRetryAnalyze">
+            <svg class="ic ic-sm"><use href="#ic-refresh"/></svg> LLM Analizini Tekrar Dene
+          </button>
+        </div>
+
+        <div class="card">
+          <!-- Konuşmacı Eşleştirme Çubuğu (sesten Konuşmacı A/B tespit edildiyse görünür) -->
+          <div class="card hidden" id="speakerMappingCard" style="background:var(--bg-input); padding:12px 14px; margin-bottom:14px; border-color:rgba(91,140,255,0.32);">
+            <div class="row-between mb-8">
+              <strong class="small row" style="gap:6px;">
+                <svg class="ic ic-sm" style="color:var(--accent-hover);"><use href="#ic-users"/></svg>
+                Konuşmacı Eşleştirme (Sesten Ayrıştırılan Kişiler)
+              </strong>
+              <button class="btn btn-primary btn-xs" id="btnApplySpeakerMapping">
+                <svg class="ic ic-sm"><use href="#ic-check"/></svg> Tüm Rapora Uygula
+              </button>
+            </div>
+            <div class="grid-3" id="speakerMappingRows"></div>
+            <datalist id="personaDatalist"></datalist>
+          </div>
+
+          <div class="row-between mb-12">
+            <div class="row">
+              <span class="small muted">İnceleme Raporu — Herhangi bir alana tıklayarak doğrudan düzenleyin</span>
+            </div>
+            <div class="row">
+              <button class="btn btn-sm" id="btnCopyMarkdown" title="Outlook ve Teams'e yapıştırılabilir zengin özet kopyala"><svg class="ic ic-sm"><use href="#ic-copy"/></svg> E-posta / Teams Kopyala</button>
+              <button class="btn btn-xs" id="btnDownloadReviewMd" title="Markdown (.md) indir"><svg class="ic ic-sm"><use href="#ic-download"/></svg> .md</button>
+              <button class="btn btn-xs" id="btnDownloadReviewHtml" title="HTML (.html) indir"><svg class="ic ic-sm"><use href="#ic-download"/></svg> .html</button>
+              <button class="btn btn-danger btn-sm" id="btnDiscardReport"><svg class="ic ic-sm"><use href="#ic-trash"/></svg> Raporu Sil</button>
+              <button class="btn btn-success" id="btnConfirmSave"><svg class="ic ic-sm"><use href="#ic-save"/></svg> Olduğu Gibi Kaydet</button>
+            </div>
+          </div>
+
+          <input type="text" class="review-title-input mb-12" id="reviewTitleInput" placeholder="Toplantı Başlığı - YYYY-MM-DD" />
+
+          <!-- Etiketler -->
+          <div class="row mb-12">
+            <svg class="ic ic-sm muted"><use href="#ic-tag"/></svg>
+            <div class="chips" id="reviewTagsChips"></div>
+            <input type="text" id="reviewAddTagInput" placeholder="+ etiket ekle (Enter)" style="width:170px; padding:4px 9px; font-size:12px;" />
+          </div>
+
+          <!-- Özet -->
+          <label class="field mb-12">
+            <span><svg class="ic ic-sm"><use href="#ic-doc"/></svg> Yönetici Özeti</span>
+            <textarea id="reviewSummaryInput" rows="4" placeholder="Toplantı özeti..."></textarea>
+          </label>
+
+          <!-- Kararlar & Referanslar -->
+          <div class="grid-2 mb-12">
+            <div>
+              <div class="row-between mb-8">
+                <strong class="small row" style="gap:6px;"><svg class="ic ic-sm" style="color:#4ade80;"><use href="#ic-check-circle"/></svg> Alınan Kararlar</strong>
+                <button class="btn btn-xs" id="btnAddDecision"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Karar</button>
+              </div>
+              <div class="editable-list" id="reviewDecisionsList"></div>
+            </div>
+            <div>
+              <div class="row-between mb-8">
+                <strong class="small row" style="gap:6px;"><svg class="ic ic-sm" style="color:var(--accent-hover);"><use href="#ic-book"/></svg> Referanslar (Sistem, Proje, Doküman)</strong>
+                <button class="btn btn-xs" id="btnAddReference"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Referans</button>
+              </div>
+              <div class="editable-list" id="reviewReferencesList"></div>
+            </div>
+          </div>
+
+          <!-- Aksiyonlar (To-Do) -->
+          <div class="mb-12">
+            <div class="row-between mb-8">
+              <strong class="small row" style="gap:6px;"><svg class="ic ic-sm" style="color:#fbbf24;"><use href="#ic-bolt"/></svg> Aksiyonlar (ADO Aksiyon Kutusuna Aktarılacak)</strong>
+              <button class="btn btn-xs" id="btnAddTodo"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Aksiyon</button>
+            </div>
+            <div class="editable-list" id="reviewTodosList"></div>
+          </div>
+
+          <!-- Persona Notları -->
+          <div class="mb-12">
+            <div class="row-between mb-8">
+              <strong class="small row" style="gap:6px;"><svg class="ic ic-sm" style="color:var(--accent-hover);"><use href="#ic-users"/></svg> Persona İş Notları</strong>
+              <button class="btn btn-xs" id="btnAddPersonaNote"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Kişi Notu</button>
+            </div>
+            <div class="editable-list" id="reviewPersonaNotesList"></div>
+          </div>
+
+          <!-- Ham Transkript -->
+          <details>
+            <summary><svg class="ic ic-sm"><use href="#ic-doc"/></svg> Ham Transkripti Göster</summary>
+            <div class="mt-8">
+              <label class="check-label mb-8">
+                <input type="checkbox" id="reviewSaveTranscript" checked />
+                Ham transkripti veritabanına kaydet
+              </label>
+              <div class="live-box" id="reviewTranscriptBox" style="max-height:240px;"></div>
+            </div>
+          </details>
+        </div>
+      </div>
+
+      <!-- KVKK / Rıza Bilgilendirme Kartı (Ana Sayfa En Altta, Düzenlenebilir) -->
+      <div class="card consent-card" id="consentCard">
+        <div class="card-header" style="margin-bottom:10px;">
+          <h3 class="card-title">
+            <span class="section-icon"><svg class="ic"><use href="#ic-shield"/></svg></span>
+            KVKK / Rıza Bilgilendirme Metni
+          </h3>
+          <div class="row">
+            <button class="btn btn-primary btn-sm" id="btnCopyConsent">
+              <svg class="ic ic-sm"><use href="#ic-copy"/></svg> Metni Kopyala
+            </button>
+            <button class="btn btn-ghost btn-sm" id="btnToggleConsent">Daralt</button>
+          </div>
+        </div>
+        <div id="consentBody">
+          <textarea class="consent-text" id="consentTextInput" rows="2" maxlength="3000" style="width:100%; overflow:hidden; resize:none;"></textarea>
+          <div class="small dim" id="consentCharCount" style="text-align:right; margin-top:4px;">0 / 3000 karakter</div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SEKME 2: HAFIZA (BİRLEŞİK TOPLANTILAR + AKSİYONLAR + PARQUET) ==================== -->
+    <section class="tab-panel" id="tab-memory">
+      <!-- Ortak Üst Arama & Bağlama Duyarlı Filtre Kartı (İki Bölgeli Birleşik Kart) -->
+      <div class="card unified-toolbar-card">
+        <!-- Üst Bölge: Görünüm Geçişi + Ortak Arama Kutusu -->
+        <div class="toolbar-main">
+          <div class="meeting-type-toggle" id="memoryViewToggle">
+            <button type="button" class="active" data-mview="meetings">
+              <svg class="ic ic-sm"><use href="#ic-folder"/></svg> Toplantılar <span class="pill" id="navMeetingsCount" style="margin-left:4px; padding:1px 7px;">0</span>
+            </button>
+            <button type="button" data-mview="todos">
+              <svg class="ic ic-sm"><use href="#ic-bolt"/></svg> Tüm Aksiyonlar <span class="pill warn" id="navOpenTodosBadge" style="margin-left:4px; padding:1px 7px;">0</span>
+            </button>
+          </div>
+
+          <div class="toolbar-search-group">
+            <div class="search-input-wrap">
+              <svg class="ic ic-sm muted search-input-icon"><use href="#ic-search"/></svg>
+              <input type="search" id="memorySearchInput" placeholder="Hafızada ara (toplantı, etiket, aksiyon, karar, kişi)..." />
+            </div>
+            <button class="btn btn-primary btn-sm" id="btnMemorySearch">
+              <svg class="ic ic-sm"><use href="#ic-search"/></svg> Ara
+            </button>
+            <button class="btn btn-ghost btn-sm hidden" id="btnMemoryClear" title="Aramayı ve filtreleri temizle">
+              <svg class="ic ic-sm"><use href="#ic-x"/></svg> Temizle
+            </button>
+          </div>
+        </div>
+
+        <!-- Alt Bölge 2a: Toplantılar Görünümü Filtre & Parquet Çubuğu -->
+        <div id="memoryMeetingsBar" class="toolbar-sub">
+          <div class="row-between">
+            <div class="row" style="flex:1;">
+              <label class="check-label small">
+                <input type="checkbox" id="memoryShowArchived" checked /> Arşivlenenler
+              </label>
+              <span class="small muted" id="memoryResultInfo"></span>
+            </div>
+            <div class="row">
+              <button class="btn btn-sm" id="btnOpenParquetImport"><svg class="ic ic-sm"><use href="#ic-upload"/></svg> Parquet İçe Aktar</button>
+              <button class="btn btn-primary btn-sm" id="btnOpenParquetExport"><svg class="ic ic-sm"><use href="#ic-download"/></svg> Parquet Arşivle</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- Alt Bölge 2b: Tüm Aksiyonlar Görünümü Detaylı Filtre & ADO CSV Çubuğu -->
+        <div id="memoryTodosBar" class="toolbar-sub hidden">
+          <div class="row-between">
+            <div class="row">
+              <select id="todoStatusFilter" style="width:145px;" title="Duruma göre filtrele">
+                <option value="OPEN">Durum: Açık</option>
+                <option value="CLOSED">Durum: Kapatıldı</option>
+                <option value="">Durum: Tümü</option>
+              </select>
+              <select id="todoOwnerFilter" style="width:185px;" title="Sorumlu kişiye göre filtrele">
+                <option value="">Sorumlu: Tümü</option>
+              </select>
+              <select id="todoAdoFilter" style="width:165px;" title="ADO CSV aktarım durumuna göre filtrele">
+                <option value="">ADO: Tümü</option>
+                <option value="not_exported">ADO: Aktarılmamış</option>
+                <option value="exported">ADO: CSV Aktarıldı</option>
+              </select>
+              <select id="todoPriorityFilter" style="width:140px;" title="Önceliğe göre filtrele">
+                <option value="">Öncelik: Tümü</option>
+                <option value="Yüksek">Öncelik: Yüksek</option>
+                <option value="Orta">Öncelik: Orta</option>
+                <option value="Düşük">Öncelik: Düşük</option>
+              </select>
+              <label class="check-label small">
+                <input type="checkbox" id="todoSelectAll" /> Tümünü Seç
+              </label>
+              <span class="small muted" id="todoCountLabel"></span>
+            </div>
+            <div class="row">
+              <button class="btn btn-sm" id="btnNewTodoToggle"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Manuel Aksiyon</button>
+              <button class="btn btn-primary btn-sm" id="btnOpenAdoModal"><svg class="ic ic-sm"><use href="#ic-download"/></svg> ADO CSV Dışa Aktar (PBI)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Görünüm 1: Toplantı Hafızası (Açılır-Kapanır Yıl/Ay Ağacı + Rapor & Toplantı İçi Aksiyonlar) -->
+      <div id="memoryMeetingsView">
+        <div class="split-layout">
+          <aside class="tree-panel" id="meetingTreePanel">
+            <div class="empty-state small">Yükleniyor...</div>
+          </aside>
+          <div id="meetingDetailPanel">
+            <div class="card empty-state">
+              <div class="empty-illus"><svg class="ic ic-xl"><use href="#ic-folder"/></svg></div>
+              <strong>Toplantı Seçilmedi</strong>
+              <span class="small muted">Soldaki YIL / AY ağacından bir toplantı seçerek özet, karar ve aksiyonları yönetin.</span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Görünüm 2: Tüm Aksiyonlar (Çapraz Toplantı ADO Inbox) -->
+      <div id="memoryTodosView" class="hidden">
+        <div class="stats-strip">
+          <div class="stat-card">
+            <span class="section-icon"><svg class="ic"><use href="#ic-bolt"/></svg></span>
+            <div><div class="stat-val" id="statOpenTodos">0</div><div class="small muted">Açık Aksiyon</div></div>
+          </div>
+          <div class="stat-card">
+            <span class="section-icon"><svg class="ic"><use href="#ic-check-circle"/></svg></span>
+            <div><div class="stat-val" id="statClosedTodos">0</div><div class="small muted">Kapatıldı</div></div>
+          </div>
+          <div class="stat-card">
+            <span class="section-icon"><svg class="ic"><use href="#ic-table"/></svg></span>
+            <div><div class="stat-val" id="statExportedTodos">0</div><div class="small muted">ADO CSV Aktarıldı</div></div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="card hidden" id="newTodoForm" style="background:var(--bg-elev);">
+            <div class="grid-3 mb-8">
+              <label class="field">Başlık <input type="text" id="newTodoTitle" placeholder="Aksiyon başlığı" /></label>
+              <label class="field">Sorumlu <input type="text" id="newTodoOwner" list="personaDatalist" placeholder="Kişi seçin veya yazın" /></label>
+              <label class="field">Bağlam <input type="text" id="newTodoContext" placeholder="Kısa açıklama" /></label>
+            </div>
+            <div class="grid-3 mb-8">
+              <label class="field">Öncelik
+                <select id="newTodoPriority">
+                  <option value="Yüksek">Yüksek</option>
+                  <option value="Orta" selected>Orta</option>
+                  <option value="Düşük">Düşük</option>
+                </select>
+              </label>
+              <label class="field">Termin Tarihi (opsiyonel)
+                <input type="date" id="newTodoDueDate" />
+              </label>
+              <div class="row" style="align-items:flex-end;">
+                <button class="btn btn-primary btn-sm" id="btnCreateTodo"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Ekle</button>
+                <button class="btn btn-ghost btn-sm" id="btnCancelNewTodo">İptal</button>
+              </div>
+            </div>
+          </div>
+
+          <div id="todosList"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SEKME 3: PERSONALAR (BAĞIMSIZ SEKME) ==================== -->
+    <section class="tab-panel" id="tab-personas">
+      <!-- Üst Birleşik Kişi Yönetim Çubuğu -->
+      <div class="card unified-toolbar-card">
+        <div class="toolbar-main">
+          <div class="row">
+            <span class="section-icon"><svg class="ic"><use href="#ic-users"/></svg></span>
+            <div>
+              <h3 class="card-title" style="gap:7px;">Personalar <span class="pill" id="personasCountLabel" style="padding:1px 8px;"></span></h3>
+              <div class="small muted">Ekip üyeleri, paydaşlar ve toplantı geçmişleri</div>
+            </div>
+          </div>
+          <div class="toolbar-search-group">
+            <div class="search-input-wrap">
+              <svg class="ic ic-sm muted search-input-icon"><use href="#ic-search"/></svg>
+              <input type="search" id="personaSearchInput" placeholder="Kişi, ekip veya takma ad ara..." />
+            </div>
+            <button class="btn btn-sm" id="btnOpenBulkPersona" title="Toplu kişi ekle"><svg class="ic ic-sm"><use href="#ic-upload"/></svg> Toplu Ekle</button>
+            <button class="btn btn-sm btn-primary" id="btnToggleNewPersona"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Yeni Kişi</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="split-layout">
+        <aside class="tree-panel">
+          <div class="card hidden mb-12" id="newPersonaForm" style="background:var(--bg-input); padding:12px;">
+            <div class="small muted mb-8" style="font-weight:600;">Yeni Kişi Kartı</div>
+            <input type="text" id="newPersonaName" placeholder="Ad Soyad *" class="mb-8" />
+            <input type="text" id="newPersonaRole" placeholder="Rol / Ekip (opsiyonel)" class="mb-8" />
+            <input type="text" id="newPersonaEmail" placeholder="E-posta (opsiyonel)" class="mb-8" />
+            <input type="text" id="newPersonaAliases" placeholder="Takma adlar (virgülle: Ayşe, Ayşe Hanım)" class="mb-8" />
+            <div class="row">
+              <button class="btn btn-primary btn-sm" id="btnCreatePersona"><svg class="ic ic-sm"><use href="#ic-check"/></svg> Oluştur</button>
+              <button class="btn btn-ghost btn-sm" id="btnCancelNewPersona">İptal</button>
+            </div>
+          </div>
+          <div id="personasList"></div>
+        </aside>
+        <div id="personaDetailPanel">
+          <div class="card empty-state">
+            <div class="empty-illus"><svg class="ic ic-xl"><use href="#ic-users"/></svg></div>
+            <strong>Kişi Kartı Seçilmedi</strong>
+            <span class="small muted">Soldan bir ekip üyesi veya paydaş seçerek geçmiş toplantı notlarını, kararları ve aksiyonları görüntüleyin.</span>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== SEKME 4: AYARLAR ==================== -->
+    <section class="tab-panel" id="tab-settings">
+      <div class="card page-header-card">
+        <div class="row-between">
+          <div class="row">
+            <span class="section-icon"><svg class="ic"><use href="#ic-settings"/></svg></span>
+            <div>
+              <h3 class="card-title">Ayarlar &amp; Konfigürasyon</h3>
+              <div class="small muted">İlgili bölüme tıklayarak açıp düzenleyebilirsiniz.</div>
+            </div>
+          </div>
+          <div class="row">
+            <button type="button" class="btn btn-sm" id="btnToggleAllSettings">Tümünü Aç</button>
+            <button class="btn btn-primary btn-sm" id="btnSaveSettings"><svg class="ic ic-sm"><use href="#ic-save"/></svg> Ayarları Kaydet</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 1. LLM Ayarları (Çoklu Kayıtlı Konfigürasyon) -->
+      <details class="card settings-acc">
+        <summary class="settings-acc-hdr">
+          <span class="card-title">
+            <span class="section-icon"><svg class="ic"><use href="#ic-sparkles"/></svg></span>
+            LLM Bağlantı Ayarları (OpenAI Uyumlu)
+            <span class="pill ok" id="activeLlmHeaderPill" style="font-weight:500;">Aktif</span>
+          </span>
+          <svg class="ic acc-chevron"><use href="#ic-chevron"/></svg>
+        </summary>
+        <div class="settings-acc-body">
+          <div class="row-between mt-12 mb-12">
+            <strong class="small muted">Kayıtlı LLM Konfigürasyonları</strong>
+            <button type="button" class="btn btn-xs btn-primary" id="btnNewLlmConfig">
+              <svg class="ic ic-sm"><use href="#ic-plus"/></svg> Yeni Konfigürasyon
+            </button>
+          </div>
+          <div id="llmConfigsList"></div>
+        </div>
+      </details>
+
+      <!-- 2. Azure DevOps (ADO CSV) Varsayılanları -->
+      <details class="card settings-acc">
+        <summary class="settings-acc-hdr">
+          <span class="card-title">
+            <span class="section-icon"><svg class="ic"><use href="#ic-table"/></svg></span>
+            Azure DevOps (ADO CSV) Varsayılanları
+          </span>
+          <svg class="ic acc-chevron"><use href="#ic-chevron"/></svg>
+        </summary>
+        <div class="settings-acc-body">
+          <div class="grid-3 mt-12 mb-12">
+            <label class="field">
+              Varsayılan Area Path
+              <input type="text" id="cfgAdoArea" placeholder="Örn: VeriPlatformu\AmbarEkibi" />
+            </label>
+            <label class="field">
+              Varsayılan Iteration Path
+              <input type="text" id="cfgAdoIteration" placeholder="Örn: VeriPlatformu\Sprint 42" />
+            </label>
+            <label class="field">
+              Varsayılan Etiketler (Tags)
+              <input type="text" id="cfgAdoTags" placeholder="MeetingAssistant" />
+            </label>
+          </div>
+          <div class="row">
+            <label class="check-label"><input type="checkbox" id="cfgAdoIncludeMeetingTags" /> Toplantı etiketlerini dahil et</label>
+            <label class="check-label"><input type="checkbox" id="cfgAdoIncludeAssigned" /> Assigned To (Sorumlu Adı) kolonunu ekle</label>
+            <span class="pill accent">Work Item Type: Product Backlog Item</span>
+          </div>
+        </div>
+      </details>
+
+      <!-- 3. Ses & STT Ayarları -->
+      <details class="card settings-acc">
+        <summary class="settings-acc-hdr">
+          <span class="card-title">
+            <span class="section-icon success"><svg class="ic"><use href="#ic-mic"/></svg></span>
+            Ses &amp; Çevrimdışı STT (faster-whisper) Ayarları
+          </span>
+          <svg class="ic acc-chevron"><use href="#ic-chevron"/></svg>
+        </summary>
+        <div class="settings-acc-body">
+          <div class="grid-3 mt-12 mb-12">
+            <label class="field">
+              Varsayılan Mikrofon
+              <select id="cfgAudioMic"><option value="">Windows Varsayılan Mikrofon</option></select>
+            </label>
+            <label class="field">
+              Varsayılan Sistem Sesi (Loopback)
+              <select id="cfgAudioLoop"><option value="">Windows Varsayılan Çıkış</option></select>
+            </label>
+            <label class="field">
+              Whisper Modeli (./models)
+              <select id="cfgWhisperModel"></select>
+            </label>
+          </div>
+          <div class="grid-3">
+            <label class="field">
+              Dil
+              <select id="cfgAudioLang">
+                <option value="tr">Türkçe (tr)</option>
+                <option value="en">İngilizce (en)</option>
+                <option value="auto">Otomatik Algıla</option>
+              </select>
+            </label>
+            <label class="field">
+              Maks. Ses Parçası Süresi (sn — Whisper modları)
+              <input type="number" id="cfgChunkSec" min="15" max="180" step="5" />
+            </label>
+            <label class="field">
+              Benim Adım ([Ben] için, opsiyonel)
+              <input type="text" id="cfgUserName" placeholder="Örn: Ahmet Çelik" />
+            </label>
+          </div>
+          <div class="row mt-12">
+            <label class="check-label"><input type="checkbox" id="cfgSaveTranscript" /> Ham transkripti veritabanına kaydet</label>
+            <label class="check-label"><input type="checkbox" id="cfgEnableDiarization" checked /> Teams dışı toplantılarda sherpa-onnx konuşmacı ayrımı (RAM, Zero-Retention)</label>
+          </div>
+        </div>
+      </details>
+
+      <!-- 4. Kurum Terimleri & Kısaltmalar -->
+      <details class="card settings-acc">
+        <summary class="settings-acc-hdr">
+          <span class="card-title">
+            <span class="section-icon"><svg class="ic"><use href="#ic-book"/></svg></span>
+            Kurum Terimleri &amp; Kısaltmalar (Opsiyonel)
+          </span>
+          <svg class="ic acc-chevron"><use href="#ic-chevron"/></svg>
+        </summary>
+        <div class="settings-acc-body">
+          <div class="small muted mt-12 mb-12">Ekip isimleri Persona Kartları'ndan otomatik alınır. Buraya yalnızca kurum içi kısaltma, sistem adı ve proje kodlarını ekleyin:</div>
+          <div class="row mb-12">
+            <input type="text" id="cfgGlossaryInput" placeholder="Örn: DWH, ETL, Snowflake, BOA (Enter veya virgül ile ekle)" style="flex:1;" />
+            <button type="button" class="btn btn-sm btn-primary" id="btnAddGlossaryTerm"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Ekle</button>
+          </div>
+          <div class="chips" id="cfgGlossaryChips"></div>
+        </div>
+      </details>
+
+      <!-- 5. Yedekleme & Güvenlik -->
+      <details class="card settings-acc">
+        <summary class="settings-acc-hdr">
+          <span class="card-title">
+            <span class="section-icon"><svg class="ic"><use href="#ic-shield"/></svg></span>
+            Veritabanı Yedekleme &amp; Güvenlik
+          </span>
+          <svg class="ic acc-chevron"><use href="#ic-chevron"/></svg>
+        </summary>
+        <div class="settings-acc-body">
+          <div class="row-between mt-12 mb-12">
+            <div class="row">
+              <span class="pill ok">API Anahtarları: Windows DPAPI Şifreli</span>
+              <span class="pill">Global Kısayol: Ctrl+Shift+B (Bookmark)</span>
+            </div>
+            <button type="button" class="btn btn-primary btn-sm" id="btnBackupNow">
+              <svg class="ic ic-sm"><use href="#ic-save"/></svg> Şimdi Yedek Al
+            </button>
+          </div>
+          <div class="small muted mb-8">Açılışta günde 1 kez otomatik yerel yedek alınır ve son 5 yedek <code>data/backups</code> klasöründe saklanır.</div>
+          <div id="backupsList" class="editable-list"></div>
+        </div>
+      </details>
+
+      <!-- 6. Temiz Başlangıç (Factory Reset) -->
+      <details class="card settings-acc danger-zone">
+        <summary class="settings-acc-hdr">
+          <span class="card-title" style="color:#fb7185;">
+            <span class="section-icon danger"><svg class="ic"><use href="#ic-alert"/></svg></span>
+            Temiz Başlangıç (Factory Reset)
+          </span>
+          <svg class="ic acc-chevron"><use href="#ic-chevron"/></svg>
+        </summary>
+        <div class="settings-acc-body">
+          <p class="small muted mt-12 mb-12">Aktif DuckDB bağlantısı kapatılır, veritabanı dosyaları silinir ve temiz şema yeniden kurulur. Bu işlem geri alınamaz.</p>
+          <div class="row">
+            <select id="resetMode" style="width:290px;">
+              <option value="db">Yalnızca veritabanını sıfırla (ayarları koru)</option>
+              <option value="all">Her şeyi sıfırla (veritabanı + ayarlar)</option>
+            </select>
+            <input type="text" id="resetConfirmInput" placeholder="Onaylamak için SIFIRLA yazın" style="width:230px;" />
+            <button class="btn btn-danger" id="btnFactoryReset"><svg class="ic ic-sm"><use href="#ic-trash"/></svg> Sıfırla</button>
+          </div>
+        </div>
+      </details>
+    </section>
+  </main>
+
+  <!-- ==================== MODAL: ADO CSV DIŞA AKTAR ==================== -->
+  <div class="modal-backdrop" id="adoModal">
+    <div class="modal">
+      <div class="card-header">
+        <h3 class="card-title">
+          <span class="section-icon"><svg class="ic"><use href="#ic-table"/></svg></span>
+          Azure DevOps CSV Dışa Aktar
+        </h3>
+        <button class="btn btn-ghost btn-sm" data-close-modal="adoModal"><svg class="ic"><use href="#ic-x"/></svg></button>
+      </div>
+      <div class="row mb-12">
+        <span class="pill accent">Work Item Type: Product Backlog Item</span>
+        <span class="small muted" id="adoScopeInfo"></span>
+      </div>
+      <div class="grid-2 mb-12">
+        <label class="field">
+          Area Path *
+          <input type="text" id="adoAreaInput" placeholder="Proje\Ekip" />
+        </label>
+        <label class="field">
+          Iteration Path *
+          <input type="text" id="adoIterationInput" placeholder="Proje\Sprint 42" />
+        </label>
+      </div>
+      <label class="field mb-12">
+        Varsayılan Etiketler (noktalı virgülle ayrılır)
+        <input type="text" id="adoTagsInput" placeholder="MeetingAssistant" />
+      </label>
+      <div class="editable-list mb-12" style="gap:6px;">
+        <label class="check-label"><input type="checkbox" id="adoIncludeMeetingTags" checked /> Toplantı etiketlerini PBI etiketlerine ekle</label>
+        <label class="check-label"><input type="checkbox" id="adoIncludeAssigned" /> Assigned To (Sorumlu Adı) kolonunu ekle</label>
+        <label class="check-label"><input type="checkbox" id="adoOnlyNotExported" /> Yalnızca daha önce dışa aktarılmamışları dahil et</label>
+        <label class="check-label"><input type="checkbox" id="adoCloseAfterExport" /> Dışa aktarılanları Kapatıldı olarak işaretle</label>
+        <label class="check-label"><input type="checkbox" id="adoRemember" checked /> Area ve Iteration yollarını varsayılan olarak hatırla</label>
+      </div>
+      <div class="card" id="adoPreviewBox" style="background:var(--bg-elev); padding:10px 12px; margin-bottom:12px;">
+        <div class="small muted">Önizleme yükleniyor...</div>
+      </div>
+      <div class="row-between">
+        <button class="btn btn-sm" id="btnRefreshAdoPreview"><svg class="ic ic-sm"><use href="#ic-refresh"/></svg> Önizlemeyi Güncelle</button>
+        <div class="row">
+          <button class="btn btn-ghost" data-close-modal="adoModal">İptal</button>
+          <button class="btn btn-primary" id="btnDownloadAdoCsv"><svg class="ic ic-sm"><use href="#ic-download"/></svg> CSV İndir</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PARQUET EXPORT ==================== -->
+  <div class="modal-backdrop" id="parquetExportModal">
+    <div class="modal">
+      <div class="card-header">
+        <h3 class="card-title">
+          <span class="section-icon"><svg class="ic"><use href="#ic-download"/></svg></span>
+          Standart Parquet Arşivle / Paylaş
+        </h3>
+        <button class="btn btn-ghost btn-sm" data-close-modal="parquetExportModal"><svg class="ic"><use href="#ic-x"/></svg></button>
+      </div>
+      <div class="grid-2 mb-12">
+        <label class="field">
+          Kapsam
+          <select id="pqScope">
+            <option value="meeting">Seçili Toplantı</option>
+            <option value="month">Belirli Ay (YYYY-MM)</option>
+            <option value="year">Belirli Yıl (YYYY)</option>
+            <option value="all">Tüm Toplantılar</option>
+          </select>
+        </label>
+        <label class="field" id="pqParamWrap">
+          Hedef (Ay / Yıl)
+          <input type="text" id="pqParamInput" placeholder="2026-12" />
+        </label>
+      </div>
+      <div class="editable-list mb-12" style="gap:6px;">
+        <label class="check-label"><input type="checkbox" id="pqIncludeTranscript" checked /> Ham transkripti dahil et</label>
+        <label class="check-label"><input type="checkbox" id="pqIncludePersona" checked /> Kişisel persona notlarını dahil et</label>
+      </div>
+      <label class="field mb-12">
+        Dışa Aktarım Sonrası
+        <select id="pqAfter">
+          <option value="none">Sadece dosyayı indir (veritabanına dokunma)</option>
+          <option value="archive">Toplantıları "Arşivlendi" olarak işaretle</option>
+          <option value="remove">Aktif veritabanından kaldır (arşiv dosyasında saklanır)</option>
+        </select>
+      </label>
+      <div class="row-between">
+        <span class="small muted">Şema v1.0 — ZSTD sıkıştırmalı .parquet</span>
+        <div class="row">
+          <button class="btn btn-ghost" data-close-modal="parquetExportModal">İptal</button>
+          <button class="btn btn-primary" id="btnRunParquetExport"><svg class="ic ic-sm"><use href="#ic-download"/></svg> Parquet İndir</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PARQUET IMPORT ==================== -->
+  <div class="modal-backdrop" id="parquetImportModal">
+    <div class="modal">
+      <div class="card-header">
+        <h3 class="card-title">
+          <span class="section-icon"><svg class="ic"><use href="#ic-upload"/></svg></span>
+          Parquet Arşiv / Paylaşım İçe Aktar
+        </h3>
+        <button class="btn btn-ghost btn-sm" data-close-modal="parquetImportModal"><svg class="ic"><use href="#ic-x"/></svg></button>
+      </div>
+      <label class="field mb-12">
+        .parquet Dosyası Seçin
+        <input type="file" id="pqImportFile" accept=".parquet" />
+      </label>
+      <label class="check-label mb-12">
+        <input type="checkbox" id="pqImportOverwrite" />
+        Aynı meeting_uuid zaten varsa üzerine yaz (işaretli değilse atlanır)
+      </label>
+      <div class="row-between">
+        <span class="small muted">Mükerrer kayıtlar meeting_uuid ile korunur.</span>
+        <div class="row">
+          <button class="btn btn-ghost" data-close-modal="parquetImportModal">İptal</button>
+          <button class="btn btn-primary" id="btnRunParquetImport"><svg class="ic ic-sm"><use href="#ic-upload"/></svg> İçe Aktar</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PERSONA TOPLU EKLE ==================== -->
+  <div class="modal-backdrop" id="personaBulkModal">
+    <div class="modal">
+      <div class="card-header">
+        <h3 class="card-title">
+          <span class="section-icon"><svg class="ic"><use href="#ic-users"/></svg></span>
+          Toplu Kişi (Persona) Ekle
+        </h3>
+        <button class="btn btn-ghost btn-sm" data-close-modal="personaBulkModal"><svg class="ic"><use href="#ic-x"/></svg></button>
+      </div>
+      <div class="small muted mb-8">
+        Her satıra bir kişi yazın. Sadece ad veya <code>|</code> ile ayırarak rol, e-posta ve takma ad ekleyebilirsiniz:
+      </div>
+      <textarea id="bulkPersonaInput" rows="7" placeholder="Ayşe Yılmaz | Veri Mimarı | ayse.yilmaz@kurum.com | Ayşe, Ayşe Hanım&#10;Mehmet Demir | ETL Ekibi | mehmet.demir@kurum.com&#10;Zeynep Kaya"></textarea>
+      <div class="row-between mt-12">
+        <span class="small dim">Mevcut kişiler güncellenir, yeniler oluşturulur.</span>
+        <div class="row">
+          <button class="btn btn-ghost" data-close-modal="personaBulkModal">İptal</button>
+          <button class="btn btn-primary" id="btnRunBulkPersona"><svg class="ic ic-sm"><use href="#ic-check"/></svg> Kişileri Ekle</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: PERSONA BİRLEŞTİR (MERGE) ==================== -->
+  <div class="modal-backdrop" id="personaMergeModal">
+    <div class="modal">
+      <div class="card-header">
+        <h3 class="card-title">
+          <span class="section-icon warn"><svg class="ic"><use href="#ic-merge"/></svg></span>
+          Mükerrer Kişiyi Birleştir
+        </h3>
+        <button class="btn btn-ghost btn-sm" data-close-modal="personaMergeModal"><svg class="ic"><use href="#ic-x"/></svg></button>
+      </div>
+      <p class="small mb-12" id="mergeSourceInfo"></p>
+      <label class="field mb-12">
+        Hangi Kişi Kartında Birleştirilsin?
+        <select id="mergeTargetSelect"></select>
+      </label>
+      <div class="small muted mb-12">
+        Tüm toplantı notları, kararlar, aksiyonlar ve daily kayıtları hedef kişiye aktarılır; eski isim otomatik olarak hedef kişinin takma adlarına eklenir.
+      </div>
+      <div class="row-between">
+        <span></span>
+        <div class="row">
+          <button class="btn btn-ghost" data-close-modal="personaMergeModal">İptal</button>
+          <button class="btn btn-primary" id="btnConfirmMergePersona"><svg class="ic ic-sm"><use href="#ic-merge"/></svg> Birleştir</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: LLM KONFİGÜRASYON DÜZENLE / EKLE ==================== -->
+  <div class="modal-backdrop" id="llmConfigModal">
+    <div class="modal">
+      <div class="card-header">
+        <h3 class="card-title">
+          <span class="section-icon"><svg class="ic"><use href="#ic-sparkles"/></svg></span>
+          <span id="llmEditorTitle">LLM Konfigürasyonu</span>
+        </h3>
+        <button class="btn btn-ghost btn-sm" data-close-modal="llmConfigModal"><svg class="ic"><use href="#ic-x"/></svg></button>
+      </div>
+      <div class="small dim mb-12" id="llmEditorBadge"></div>
+      <div class="grid-2 mb-12">
+        <label class="field">
+          Konfigürasyon Adı *
+          <input type="text" id="cfgLlmName" placeholder="Örn: Kurum İç Ağ LLM veya Lokal Ollama" />
+        </label>
+        <label class="field">
+          Profil Şablonu
+          <select id="cfgLlmProfile">
+            <option value="ollama">Lokal Ollama</option>
+            <option value="internal">Kurum İç Ağ</option>
+            <option value="custom">Özel API</option>
+          </select>
+        </label>
+      </div>
+      <div class="grid-2 mb-12">
+        <label class="field">
+          Base URL *
+          <input type="text" id="cfgLlmBaseUrl" placeholder="http://127.0.0.1:11434/v1" />
+        </label>
+        <label class="field">
+          Model Adı *
+          <input type="text" id="cfgLlmModel" placeholder="qwen2.5:7b-instruct" />
+        </label>
+      </div>
+      <div class="grid-2 mb-12">
+        <label class="field">
+          API Key (Opsiyonel / Maskeli)
+          <input type="password" id="cfgLlmApiKey" placeholder="Değiştirmek için yeni anahtar girin" />
+          <span class="small dim" id="cfgApiKeyHint"></span>
+        </label>
+        <label class="field">
+          Temperature
+          <input type="number" id="cfgLlmTemp" min="0" max="1" step="0.05" />
+        </label>
+      </div>
+      <div class="row mb-12">
+        <label class="check-label"><input type="checkbox" id="cfgLlmJsonMode" /> JSON Mode</label>
+        <label class="check-label"><input type="checkbox" id="cfgClearApiKey" /> Kayıtlı Anahtarı Temizle</label>
+      </div>
+      <div class="small mb-12" id="llmTestResult" style="min-height:18px;"></div>
+      <div class="row-between">
+        <button type="button" class="btn btn-sm" id="btnTestLlm"><svg class="ic ic-sm"><use href="#ic-bolt"/></svg> Bağlantıyı Test Et</button>
+        <div class="row">
+          <button type="button" class="btn btn-ghost btn-sm" data-close-modal="llmConfigModal">İptal</button>
+          <button type="button" class="btn btn-sm btn-primary" id="btnSaveLlmConfig"><svg class="ic ic-sm"><use href="#ic-save"/></svg> Kaydet</button>
+          <button type="button" class="btn btn-sm btn-success" id="btnSaveActiveLlmConfig"><svg class="ic ic-sm"><use href="#ic-check"/></svg> Aktif Olarak Kaydet</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="toast-container" id="toastContainer"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

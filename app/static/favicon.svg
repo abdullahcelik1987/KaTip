@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" fill="none">
+  <defs>
+    <linearGradient id="katipBg" x1="6" y1="4" x2="58" y2="60" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#56c43a"/>
+      <stop offset="55%" stop-color="#43b029"/>
+      <stop offset="100%" stop-color="#2f891b"/>
+    </linearGradient>
+    <linearGradient id="katipSpark" x1="38" y1="12" x2="54" y2="29" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="100%" stop-color="#e2f9db"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#katipBg)"/>
+  <rect x="2.75" y="2.75" width="58.5" height="58.5" rx="15.25" stroke="#ffffff" stroke-opacity="0.24" stroke-width="1.5"/>
+  <!-- Ses dalgası çubukları -->
+  <rect x="14" y="28" width="4.5" height="14" rx="2.25" fill="#ffffff" fill-opacity="0.88"/>
+  <rect x="22.5" y="20" width="4.5" height="28" rx="2.25" fill="#ffffff"/>
+  <rect x="31" y="25" width="4.5" height="20" rx="2.25" fill="#ffffff" fill-opacity="0.94"/>
+  <rect x="39.5" y="33" width="4.5" height="12" rx="2.25" fill="#ffffff" fill-opacity="0.84"/>
+  <!-- Damıtılmış karar / AI kıvılcımı -->
+  <path d="M46 13L48.1 18.9L54 21L48.1 23.1L46 29L43.9 23.1L38 21L43.9 18.9L46 13Z" fill="url(#katipSpark)"/>
+</svg>
