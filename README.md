@@ -2,9 +2,12 @@
 
 Windows 11 üzerinde **admin yetkisi gerektirmeyen**, **%100 taşınabilir (portable)**, **Zero-Retention Audio (KVKK)** uyumlu toplantı kayıt, yazıya dökme (offline `faster-whisper`), LLM analiz, DuckDB FTS hafıza, Parquet arşiv/paylaşım ve **Azure DevOps Server CSV (Product Backlog Item)** dışa aktarım uygulamasıdır.
 
+## Gerekli Kütüphanelerin indirilerek kurulması
+1. Klasör içindeki `setup.bat` dosyasına çift tıklayın. Gereksinimlerin yüklenmesini bekleyin.
+   
 ## Hızlı Başlangıç
 
-1. Klasör içindeki `start.bat` dosyasına çift tıklayın.
+1. Klasör içindeki `start.bat` dosyasına çift tıklayın ve uygulamayı başlatın.
 2. Uygulama `http://127.0.0.1:8080` adresinde başlar ve varsayılan tarayıcınızı otomatik açar.
 3. **Ayarlar** sekmesinden LLM bilgilerinizi (`Lokal Ollama`, `Kurum İç Ağ` veya `Özel API`) girip **Bağlantıyı Test Et** ile doğrulayın.
 4. **Ayarlar > Azure DevOps (ADO CSV)** bölümünden varsayılan `Area Path` ve `Iteration Path` değerlerinizi tanımlayabilirsiniz (dışa aktarma sırasında da değiştirilebilir).
