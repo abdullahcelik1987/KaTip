@@ -13,8 +13,9 @@ data/
 *.parquet
 *.csv
 
-# Makineye özel Windows kısayolu
+# Makineye özel Windows kısayolu ve klasör ikonu meta dosyası
 KaTip.lnk
+desktop.ini
 
 # Python & test önbellekleri
 __pycache__/

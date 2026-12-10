@@ -115,10 +115,12 @@ def _post_json(url: str, payload: dict | None = None) -> tuple[bool, str]:
         return False, str(exc)
 
 
-def run_tray(url: str, icon_path: Path, on_exit: Callable[[], None]) -> None:
+def run_tray(url: str, icon_path: Path, on_exit: Callable[[], None],
+             on_open: Callable[[], None] | None = None) -> None:
     """Windows sistem tepsisi mesaj döngüsünü çalıştırır (ana thread üzerinde çağrılmalıdır)."""
     if sys.platform != "win32":
         return
+    open_ui = on_open or (lambda: webbrowser.open(url))
 
     user32 = ctypes.windll.user32
     shell32 = ctypes.windll.shell32
@@ -214,7 +216,7 @@ def run_tray(url: str, icon_path: Path, on_exit: Callable[[], None]) -> None:
         if msg == WM_TRAYICON:
             ev = lparam & 0xFFFF
             if ev in (WM_LBUTTONDBLCLK, WM_LBUTTONUP):
-                webbrowser.open(url)
+                open_ui()
             elif ev == WM_RBUTTONUP:
                 show_menu(hwnd)
             return 0
@@ -224,7 +226,7 @@ def run_tray(url: str, icon_path: Path, on_exit: Callable[[], None]) -> None:
         if msg == WM_COMMAND:
             cmd = wparam & 0xFFFF
             if cmd == IDM_OPEN:
-                webbrowser.open(url)
+                open_ui()
             elif cmd == IDM_BOOKMARK:
                 trigger_bookmark()
             elif cmd == IDM_BACKUP:

@@ -5,13 +5,17 @@ from __future__ import annotations
 import ctypes
 import json
 import logging
+import os
+import shutil
 import socket
+import subprocess
 import sys
 import threading
 import time
 import traceback
 import urllib.request
 import webbrowser
+from pathlib import Path
 
 from . import config
 
@@ -34,6 +38,31 @@ def _port_free(port: int) -> bool:
             return True
         except OSError:
             return False
+
+
+def open_app_window(url: str) -> None:
+    """KâTip'i Edge veya Chrome Uygulama Modu (--app) ile açar; bulunamazsa varsayılan tarayıcıya düşer.
+    Uygulama Modu hem adres çubuğunu gizler hem de sistem tepsisinden çıkışta pencerenin otomatik kapanmasını sağlar."""
+    if sys.platform == "win32":
+        candidates = [
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / r"Microsoft\Edge\Application\msedge.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / r"Microsoft\Edge\Application\msedge.exe",
+            Path(os.environ.get("ProgramFiles", r"C:\Program Files")) / r"Google\Chrome\Application\chrome.exe",
+            Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / r"Google\Chrome\Application\chrome.exe",
+            Path(os.environ.get("LOCALAPPDATA", "")) / r"Google\Chrome\Application\chrome.exe",
+        ]
+        browser = next((str(p) for p in candidates if p.is_file()), None) or shutil.which("msedge") or shutil.which("chrome")
+        if browser:
+            try:
+                subprocess.Popen(
+                    [browser, f"--app={url}", "--new-window"],
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+                return
+            except Exception as exc:
+                logging.warning("Uygulama modu başlatılamadı, varsayılan tarayıcıya geçiliyor: %s", exc)
+    webbrowser.open(url)
 
 
 def _show_error_box(msg: str) -> None:
@@ -68,7 +97,7 @@ def main() -> None:
         if _is_our_app(port):
             logging.info("KâTip zaten çalışıyor: http://%s:%s", HOST, port)
             if not no_browser:
-                webbrowser.open(f"http://{HOST}:{port}")
+                open_app_window(f"http://{HOST}:{port}")
             return
         if _port_free(port):
             break
@@ -86,7 +115,7 @@ def main() -> None:
             if _is_our_app(port):
                 logging.info("KâTip hazır: %s", url)
                 if not no_browser:
-                    webbrowser.open(url)
+                    open_app_window(url)
                 return
             time.sleep(0.5)
 
@@ -111,10 +140,19 @@ def main() -> None:
         srv_thread.start()
 
         def shutdown() -> None:
+            # Açık tarayıcı pencerelerine WebSocket üzerinden kapanma sinyali gönder
+            try:
+                req = urllib.request.Request(f"{url}/api/system/prepare-shutdown", data=b"{}",
+                                             headers={"Content-Type": "application/json"}, method="POST")
+                with urllib.request.urlopen(req, timeout=1.5):
+                    pass
+                time.sleep(0.35)
+            except Exception:
+                pass
             server.should_exit = True
             srv_thread.join(timeout=4.0)
 
-        run_tray(url, config.STATIC_DIR / "katip.ico", on_exit=shutdown)
+        run_tray(url, config.STATIC_DIR / "katip.ico", on_exit=shutdown, on_open=lambda: open_app_window(url))
     else:
         uvicorn.run("app.main:app", host=HOST, port=port, log_level="warning", access_log=False)
 

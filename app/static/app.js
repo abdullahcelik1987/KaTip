@@ -494,6 +494,22 @@
     ws.onmessage = (ev) => {
       try {
         const d = JSON.parse(ev.data);
+        if (d.event === "shutdown") {
+          state.shuttingDown = true;
+          try { ws.close(); } catch {}
+          window.close();
+          // Normal tarayıcı sekmesinde window.close engellenirse temiz kapanış ekranı göster
+          setTimeout(() => {
+            document.body.innerHTML = `
+              <div style="min-height:100vh;display:flex;align-items:center;justify-content:center;padding:24px;text-align:center;">
+                <div class="card" style="max-width:420px;padding:28px;">
+                  <div style="font-size:18px;font-weight:700;margin-bottom:8px;">KâTip Kapatıldı</div>
+                  <div class="small muted">Arka plan servisi durduruldu. Bu sekmeyi güvenle kapatabilirsiniz.</div>
+                </div>
+              </div>`;
+          }, 200);
+          return;
+        }
         const micPct = Math.round((d.mic || 0) * 100);
         const loopPct = Math.round((d.loopback || 0) * 100);
         $("vuMicBar").style.width = `${micPct}%`;
@@ -540,7 +556,7 @@
     };
     ws.onclose = () => {
       state.ws = null;
-      setTimeout(connectWs, 2500);
+      if (!state.shuttingDown) setTimeout(connectWs, 2500);
     };
   }
 

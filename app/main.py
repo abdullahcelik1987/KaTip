@@ -5,6 +5,7 @@ import asyncio
 import logging
 import shutil
 import tempfile
+import threading
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
@@ -162,11 +163,25 @@ async def analyze_audio(
     )
 
 
+_shutdown_evt = threading.Event()
+
+
+@app.post("/api/system/prepare-shutdown")
+def prepare_shutdown() -> dict[str, Any]:
+    """Sistem tepsisinden çıkış yapıldığında açık tarayıcı pencerelerine kapanma sinyali gönderir."""
+    _shutdown_evt.set()
+    return {"ok": True}
+
+
 @app.websocket("/ws/audio-levels")
 async def ws_levels(ws: WebSocket):
     await ws.accept()
     try:
         while True:
+            if _shutdown_evt.is_set():
+                await ws.send_json({"event": "shutdown"})
+                await asyncio.sleep(0.15)
+                break
             await ws.send_json(session.levels())
             await asyncio.sleep(0.1)
     except (WebSocketDisconnect, RuntimeError):
