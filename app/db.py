@@ -36,6 +36,7 @@ CREATE TABLE IF NOT EXISTS meetings (
     summary TEXT,
     references_text TEXT,
     bookmarks_json TEXT,
+    open_issues_json TEXT,
     transcript TEXT,
     is_archived BOOLEAN DEFAULT FALSE,
     search_text TEXT                      -- Kararlar/aksiyonlar/daily metinleri (FTS için türetilmiş)
@@ -70,6 +71,7 @@ CREATE TABLE IF NOT EXISTS daily_logs (
     person_name VARCHAR NOT NULL,
     completed_work TEXT,
     new_or_ongoing_work TEXT,
+    planned_work TEXT,
     blockers TEXT
 );
 
@@ -142,6 +144,12 @@ class Database:
             "SELECT column_name FROM information_schema.columns WHERE table_name='meetings'").fetchall()}
         if "search_text" not in mcols:
             self.con.execute("ALTER TABLE meetings ADD COLUMN search_text TEXT")
+        if "open_issues_json" not in mcols:
+            self.con.execute("ALTER TABLE meetings ADD COLUMN open_issues_json TEXT")
+        dcols = {r[0] for r in self.con.execute(
+            "SELECT column_name FROM information_schema.columns WHERE table_name='daily_logs'").fetchall()}
+        if "planned_work" not in dcols:
+            self.con.execute("ALTER TABLE daily_logs ADD COLUMN planned_work TEXT")
         pcols = {r[0] for r in self.con.execute(
             "SELECT column_name FROM information_schema.columns WHERE table_name='personas'").fetchall()}
         if "email" not in pcols:
@@ -239,6 +247,10 @@ class Database:
                     raise FileNotFoundError("Yedeklenecek veritabanı dosyası henüz oluşmadı.")
                 stamp = datetime.now().strftime("%Y%m%d_%H%M%S")
                 target = backup_dir / f"assistant_{stamp}.duckdb"
+                seq = 1
+                while target.exists():
+                    target = backup_dir / f"assistant_{stamp}_{seq}.duckdb"
+                    seq += 1
                 shutil.copy2(self.path, target)
             finally:
                 if was_open:
@@ -269,6 +281,45 @@ class Database:
             }
             for f in files
         ]
+
+    def delete_backup(self, filename: str) -> None:
+        """Yalnızca data/backups altındaki geçerli assistant_*.duckdb yedek dosyasını güvenli şekilde siler."""
+        target = self._resolve_backup_path(filename)
+        target.unlink()
+
+    def _resolve_backup_path(self, filename: str) -> Path:
+        clean = Path(filename or "").name
+        if not clean or clean != filename or not (clean.startswith("assistant_") and clean.endswith(".duckdb")):
+            raise ValueError("Geçersiz yedek dosya adı.")
+        target = (self.path.parent / "backups" / clean).resolve()
+        backup_root = (self.path.parent / "backups").resolve()
+        if target.parent != backup_root or not target.exists():
+            raise ValueError("Yedek dosyası bulunamadı.")
+        return target
+
+    def restore_backup(self, filename: str) -> dict[str, Any]:
+        """Seçili yedekten veritabanını güvenli biçimde geri yükler (önce mevcut DB'nin güvenlik yedeğini alır)."""
+        with self.lock:
+            target = self._resolve_backup_path(filename)
+            # Önce mevcut veritabanının güvenlik yedeğini al
+            safety = None
+            if self.path.exists():
+                try:
+                    safety = self.backup_database(max_keep=6)
+                except Exception:
+                    safety = None
+            was_open = self.con is not None
+            if was_open:
+                self.close()
+            try:
+                wal = Path(str(self.path) + ".wal")
+                if wal.exists():
+                    wal.unlink()
+                shutil.copy2(target, self.path)
+            finally:
+                if was_open:
+                    self.connect()
+            return {"restored": target.name, "safety_backup": safety["filename"] if safety else None}
 
     def maybe_auto_backup(self, min_hours: float = 24.0, max_keep: int = 5) -> dict[str, Any] | None:
         """Son yedek `min_hours` saatten eskiyse (veya hiç yoksa) otomatik yedek alır."""

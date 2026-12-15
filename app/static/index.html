@@ -192,6 +192,11 @@
                 <svg class="ic ic-sm"><use href="#ic-doc"/></svg>
                 <span id="agendaToggleLabel">Gündem / Başlık</span>
               </button>
+
+              <div class="meeting-type-toggle meeting-type-mini" id="meetingTypeToggle" title="Rapor şablonu seçin (Genel toplantı veya Agile Daily)">
+                <button type="button" class="active" data-mtype="GENERAL">Genel</button>
+                <button type="button" data-mtype="DAILY">Daily</button>
+              </div>
             </div>
 
             <!-- Açılır Toplantı Öncesi Başlık & Gündem Çekmecesi -->
@@ -255,9 +260,14 @@
                     <option value="6">6+ Kişi</option>
                   </select>
                 </div>
-                <div class="row mt-8">
+                <div class="row mt-8" style="align-items:center;">
+                  <div class="row" style="gap:6px;">
+                    <input type="text" id="addParticipantInput" list="personaDatalist" placeholder="Katılımcı ara veya isim yaz..." style="width:220px; padding:5px 9px; font-size:12px;" />
+                    <button type="button" class="btn btn-xs btn-primary" id="btnAddParticipant">
+                      <svg class="ic ic-sm"><use href="#ic-plus"/></svg> Ekle
+                    </button>
+                  </div>
                   <div class="chips" id="participantsChips"></div>
-                  <input type="text" id="addParticipantInput" placeholder="+ katılımcı ekle (Enter)" style="width:185px; padding:5px 9px; font-size:12px;" />
                 </div>
               </div>
             </div>
@@ -391,6 +401,13 @@
           <div class="row-between mb-12">
             <div class="row">
               <span class="small muted">İnceleme Raporu — Herhangi bir alana tıklayarak doğrudan düzenleyin</span>
+              <div class="meeting-type-toggle meeting-type-mini" id="reviewTypeToggle" title="Rapor şablonunu değiştirip yeniden analiz edebilirsiniz">
+                <button type="button" class="active" data-rtype="GENERAL">Genel</button>
+                <button type="button" data-rtype="DAILY">Daily</button>
+              </div>
+              <button class="btn btn-xs hidden" id="btnReviewReanalyzeType" title="Seçilen şablonla LLM analizini yeniden çalıştır">
+                <svg class="ic ic-sm"><use href="#ic-refresh"/></svg> Yeniden Analiz Et
+              </button>
             </div>
             <div class="row">
               <button class="btn btn-sm" id="btnCopyMarkdown" title="Outlook ve Teams'e yapıştırılabilir zengin özet kopyala"><svg class="ic ic-sm"><use href="#ic-copy"/></svg> E-posta / Teams Kopyala</button>
@@ -410,46 +427,55 @@
             <input type="text" id="reviewAddTagInput" placeholder="+ etiket ekle (Enter)" style="width:170px; padding:4px 9px; font-size:12px;" />
           </div>
 
-          <!-- Özet -->
+          <!-- Ekip Daily Durumu (yalnızca Daily toplantılarında görünür) -->
+          <div class="mb-12 hidden" id="reviewDailyWrap">
+            <div class="row-between mb-8">
+              <strong class="small row" style="gap:6px;"><svg class="ic ic-sm" style="color:var(--accent-hover);"><use href="#ic-users"/></svg> Ekip Daily Durumu (Tamamlanan · Devam Eden · Planlanan · Bloker)</strong>
+              <button class="btn btn-xs" id="btnAddDailyRow"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Kişi Ekle</button>
+            </div>
+            <div class="editable-list" id="reviewDailyList"></div>
+          </div>
+
+          <!-- Özet & Konuşulan Konular -->
           <label class="field mb-12">
-            <span><svg class="ic ic-sm"><use href="#ic-doc"/></svg> Yönetici Özeti</span>
-            <textarea id="reviewSummaryInput" rows="4" placeholder="Toplantı özeti..."></textarea>
+            <span><svg class="ic ic-sm"><use href="#ic-doc"/></svg> Genel Bakış &amp; Konuşulan Konular</span>
+            <textarea id="reviewSummaryInput" rows="8" placeholder="Genel bakış ve ### Konu Başlığı altında detaylı özet..."></textarea>
           </label>
 
-          <!-- Kararlar & Referanslar -->
+          <!-- Kararlar & Açık Kalan Konular -->
           <div class="grid-2 mb-12">
             <div>
               <div class="row-between mb-8">
-                <strong class="small row" style="gap:6px;"><svg class="ic ic-sm" style="color:#4ade80;"><use href="#ic-check-circle"/></svg> Alınan Kararlar</strong>
+                <strong class="small row" style="gap:6px;"><svg class="ic ic-sm" style="color:var(--accent-hover);"><use href="#ic-check-circle"/></svg> Alınan Kararlar</strong>
                 <button class="btn btn-xs" id="btnAddDecision"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Karar</button>
               </div>
               <div class="editable-list" id="reviewDecisionsList"></div>
             </div>
             <div>
               <div class="row-between mb-8">
-                <strong class="small row" style="gap:6px;"><svg class="ic ic-sm" style="color:var(--accent-hover);"><use href="#ic-book"/></svg> Referanslar (Sistem, Proje, Doküman)</strong>
-                <button class="btn btn-xs" id="btnAddReference"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Referans</button>
+                <strong class="small row" style="gap:6px;"><svg class="ic ic-sm" style="color:var(--warn);"><use href="#ic-alert"/></svg> Açık Kalan Konular &amp; Riskler</strong>
+                <button class="btn btn-xs" id="btnAddOpenIssue"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Açık Konu</button>
               </div>
-              <div class="editable-list" id="reviewReferencesList"></div>
+              <div class="editable-list" id="reviewOpenIssuesList"></div>
             </div>
           </div>
 
           <!-- Aksiyonlar (To-Do) -->
           <div class="mb-12">
             <div class="row-between mb-8">
-              <strong class="small row" style="gap:6px;"><svg class="ic ic-sm" style="color:#fbbf24;"><use href="#ic-bolt"/></svg> Aksiyonlar (ADO Aksiyon Kutusuna Aktarılacak)</strong>
+              <strong class="small row" style="gap:6px;"><svg class="ic ic-sm" style="color:var(--accent-hover);"><use href="#ic-bolt"/></svg> Aksiyonlar (To-Do)</strong>
               <button class="btn btn-xs" id="btnAddTodo"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Aksiyon</button>
             </div>
             <div class="editable-list" id="reviewTodosList"></div>
           </div>
 
-          <!-- Persona Notları -->
+          <!-- Referanslar -->
           <div class="mb-12">
             <div class="row-between mb-8">
-              <strong class="small row" style="gap:6px;"><svg class="ic ic-sm" style="color:var(--accent-hover);"><use href="#ic-users"/></svg> Persona İş Notları</strong>
-              <button class="btn btn-xs" id="btnAddPersonaNote"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Kişi Notu</button>
+              <strong class="small row" style="gap:6px;"><svg class="ic ic-sm" style="color:var(--text-muted);"><use href="#ic-book"/></svg> Referanslar (Sistem, Proje, Doküman)</strong>
+              <button class="btn btn-xs" id="btnAddReference"><svg class="ic ic-sm"><use href="#ic-plus"/></svg> Referans</button>
             </div>
-            <div class="editable-list" id="reviewPersonaNotesList"></div>
+            <div class="editable-list" id="reviewReferencesList"></div>
           </div>
 
           <!-- Ham Transkript -->
@@ -644,6 +670,10 @@
             </div>
           </div>
           <div class="toolbar-search-group">
+            <div class="meeting-type-toggle meeting-type-mini" id="personaSortToggle" title="Kişi listesini sırala">
+              <button type="button" class="active" data-psort="name">A–Z</button>
+              <button type="button" data-psort="open">Açık İşler</button>
+            </div>
             <div class="search-input-wrap">
               <svg class="ic ic-sm muted search-input-icon"><use href="#ic-search"/></svg>
               <input type="search" id="personaSearchInput" placeholder="Kişi, ekip veya takma ad ara..." />
@@ -762,6 +792,14 @@
         <div class="settings-acc-body">
           <div class="grid-3 mt-12 mb-12">
             <label class="field">
+              Varsayılan Kayıt Kaynağı
+              <select id="cfgDefaultCaptureMode">
+                <option value="teams_rtt">Teams Canlı (RTT)</option>
+                <option value="teams_hybrid">Teams + Whisper (Hibrit)</option>
+                <option value="audio_only">Yalnızca Ses</option>
+              </select>
+            </label>
+            <label class="field">
               Varsayılan Mikrofon
               <select id="cfgAudioMic"><option value="">Windows Varsayılan Mikrofon</option></select>
             </label>
@@ -769,12 +807,12 @@
               Varsayılan Sistem Sesi (Loopback)
               <select id="cfgAudioLoop"><option value="">Windows Varsayılan Çıkış</option></select>
             </label>
+          </div>
+          <div class="grid-3 mb-12">
             <label class="field">
               Whisper Modeli (./models)
               <select id="cfgWhisperModel"></select>
             </label>
-          </div>
-          <div class="grid-3">
             <label class="field">
               Dil
               <select id="cfgAudioLang">
@@ -787,6 +825,8 @@
               Maks. Ses Parçası Süresi (sn — Whisper modları)
               <input type="number" id="cfgChunkSec" min="15" max="180" step="5" />
             </label>
+          </div>
+          <div class="grid-3">
             <label class="field">
               Benim Adım ([Ben] için, opsiyonel)
               <input type="text" id="cfgUserName" placeholder="Örn: Ahmet Çelik" />
@@ -941,7 +981,7 @@
       </div>
       <div class="editable-list mb-12" style="gap:6px;">
         <label class="check-label"><input type="checkbox" id="pqIncludeTranscript" checked /> Ham transkripti dahil et</label>
-        <label class="check-label"><input type="checkbox" id="pqIncludePersona" checked /> Kişisel persona notlarını dahil et</label>
+        <label class="check-label"><input type="checkbox" id="pqIncludePersona" checked /> Kişi bazlı manuel notları dahil et</label>
       </div>
       <label class="field mb-12">
         Dışa Aktarım Sonrası

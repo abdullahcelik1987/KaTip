@@ -145,6 +145,7 @@ class RecordingSession:
         self.segments: list[dict[str, Any]] = []
         self._mic_segments: list[dict[str, Any]] = []
         self._loop_segments: list[dict[str, Any]] = []
+        self._audio_rev = 0
         self._loop_ram: list[np.ndarray] = []  # int16 16kHz, yalnızca RAM (Zero-Retention)
         self.report: dict[str, Any] | None = None
         self.error: str | None = None
@@ -199,8 +200,14 @@ class RecordingSession:
             log.warning("Taslak kaydedilemedi: %s", exc)
 
     def _current_segments_for_view(self) -> list[dict[str, Any]]:
-        if self.state == "recording" and self.capture_mode == "teams_rtt" and self.teams_watcher is not None:
-            return self.teams_watcher.snapshot_segments()
+        if self.state == "recording" and self.teams_watcher is not None:
+            if self.capture_mode == "teams_rtt":
+                return self.teams_watcher.snapshot_segments()
+            if self.capture_mode == "teams_hybrid":
+                # Kayıt sırasında anlık Teams RTT önizlemesi göster; final analizde Whisper + Teams kullanılır
+                rtt_segs = self.teams_watcher.snapshot_segments()
+                if rtt_segs:
+                    return rtt_segs
         if self.segments:
             return self.segments
         combined = self._mic_segments + self._loop_segments
@@ -301,6 +308,8 @@ class RecordingSession:
                 if self.capture is not None:
                     self._cut_chunks(discard=False)
                 self.paused = True
+                if self.teams_watcher is not None:
+                    self.teams_watcher.paused = True
                 self._paused_at = time.monotonic()
             return self.status()
 
@@ -316,6 +325,8 @@ class RecordingSession:
                     self._paused_total += time.monotonic() - self._paused_at
                 self._paused_at = None
                 self.paused = False
+                if self.teams_watcher is not None:
+                    self.teams_watcher.paused = False
                 self._chunk_offset = self.elapsed
             return self.status()
 
@@ -398,6 +409,7 @@ class RecordingSession:
                                 self._mic_segments.append(entry)
                             else:
                                 self._loop_segments.append(entry)
+                            self._audio_rev += 1
                         self._save_draft()
             except Exception as exc:
                 log.exception("transcribe")
@@ -597,6 +609,7 @@ class RecordingSession:
             "summary": result.get("summary") or "",
             "references": result.get("references") or [],
             "decisions": result.get("decisions") or [],
+            "open_issues": result.get("open_issues") or [],
             "todos": result.get("todos") or [],
             "daily_logs": result.get("daily_logs") or [],
             "persona_notes": result.get("persona_notes") or [],
@@ -630,7 +643,8 @@ class RecordingSession:
     def analyze_audio_file(self, raw_bytes: bytes, filename: str = "kayit.wav",
                            pre_title: str = "", agenda: str = "",
                            expected_speakers: int | None = None,
-                           participants: list[str] | None = None) -> dict[str, Any]:
+                           participants: list[str] | None = None,
+                           meeting_type: str = "GENERAL") -> dict[str, Any]:
         """Zero-Retention: Yüklenen ses dosyasını yalnızca RAM'de çözüp Whisper + sherpa-onnx + LLM ile analiz eder."""
         with self._lock:
             if self.state != "idle":
@@ -644,6 +658,7 @@ class RecordingSession:
             self._reset_state()
             self.source = "audio_file"
             self.capture_mode = "audio_only"
+            self.meeting_type = "DAILY" if str(meeting_type).upper() == "DAILY" else "GENERAL"
             self.meeting_uuid = str(uuid.uuid4())
             self.started_at = datetime.now()
             self.pre_title = (pre_title or "").strip()
@@ -785,6 +800,9 @@ class RecordingSession:
         for d in rep.get("decisions") or []:
             if d.get("related_person") in clean:
                 d["related_person"] = clean[d["related_person"]]
+        for oi in rep.get("open_issues") or []:
+            if oi.get("owner_or_waiting_on") in clean:
+                oi["owner_or_waiting_on"] = clean[oi["owner_or_waiting_on"]]
         for t in rep.get("todos") or []:
             if t.get("owner_name") in clean:
                 t["owner_name"] = clean[t["owner_name"]]
@@ -824,14 +842,18 @@ class RecordingSession:
             self._save_draft()
 
     # ------------------------------------------------------------------ status
-    def levels(self) -> dict[str, Any]:
-        lv = self.capture.levels() if (self.capture and self.state == "recording" and not self.paused) else {"mic": 0.0, "loopback": 0.0}
-        return {**lv, "elapsed": round(self.elapsed, 1), "state": self.state, "paused": self.paused}
+    def live_revision(self) -> int:
+        if self.teams_watcher is not None:
+            if self.capture_mode == "teams_rtt":
+                return self.teams_watcher.revision
+            if self.capture_mode == "teams_hybrid":
+                return self.teams_watcher.revision + self._audio_rev
+        return self._audio_rev
 
-    def status(self, include_report: bool = True) -> dict[str, Any]:
+    def live_entries_tail(self, limit: int = 25) -> tuple[list[dict[str, str]], int]:
         segs = self._current_segments_for_view()
-        recent = segs[-12:]
-        live_entries = [
+        recent = segs[-limit:]
+        entries = [
             {
                 "time": fmt_ts(s["start"]) if s.get("start") is not None else "",
                 "speaker": s.get("speaker") or "",
@@ -840,6 +862,15 @@ class RecordingSession:
             for s in recent
             if (s.get("text") or "").strip()
         ]
+        return entries, len(segs)
+
+    def levels(self) -> dict[str, Any]:
+        lv = self.capture.levels() if (self.capture and self.state == "recording" and not self.paused) else {"mic": 0.0, "loopback": 0.0}
+        return {**lv, "elapsed": round(self.elapsed, 1), "state": self.state, "paused": self.paused}
+
+    def status(self, include_report: bool = True) -> dict[str, Any]:
+        segs = self._current_segments_for_view()
+        live_entries, seg_count = self.live_entries_tail(limit=25)
         out: dict[str, Any] = {
             "state": self.state,
             "paused": self.paused,
@@ -855,7 +886,7 @@ class RecordingSession:
             "detected_speakers": self.detected_speakers,
             "speaker_mapping": self.speaker_mapping,
             "pending_chunks": self._pending,
-            "segment_count": len(segs),
+            "segment_count": seg_count,
             "live_tail": segments_to_transcript(segs[-6:]),
             "live_entries": live_entries,
             "error": self.error,

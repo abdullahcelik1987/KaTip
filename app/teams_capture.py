@@ -2,14 +2,17 @@
 
 - Admin yetkisi, Teams API veya bot izni gerektirmez.
 - Yalnızca ekrandaki Teams toplantı penceresinden konuşmacı adı (+ kurum/ekip) ve metni okur.
-- Aynı satır canlı konuşma sırasında uzadığında (ör. "Merhaba" -> "Merhaba ekip") mükerrer
-  kayıt üretmez; satırı yerinde günceller.
+- RTT / Canlı Altyazı konteynerini önbelleğe alır (Anchor Caching); toplantı uzasa da
+  tüm Teams penceresini tekrar taramaz, takılma/donma yapmaz.
+- Aynı satır canlı konuşma sırasında uzadığında veya Türkçe kelimeler anlık düzeltildiğinde
+  mükerrer kayıt üretmez; satırı yerinde günceller.
 - Hem doğrudan transkript kaynağı (teams_rtt) hem de Hibrit mod (teams_hybrid) için
   konuşmacı zaman çizelgesi (timeline) sağlar.
 """
 from __future__ import annotations
 
 import ctypes
+import difflib
 import logging
 import threading
 import time
@@ -62,7 +65,7 @@ def _process_name(pid: int) -> str:
         k32.CloseHandle(h)
 
 
-def _walk(ctrl, max_depth: int = 35, max_nodes: int = 2500):
+def _walk(ctrl, max_depth: int = 38, max_nodes: int = 8000):
     stack = [(0, ctrl)]
     seen = 0
     while stack:
@@ -103,7 +106,7 @@ def find_teams_meeting_windows() -> list[Any]:
             meetings.append(w)
         else:
             others.append(w)
-    return meetings or others
+    return meetings + others
 
 
 def probe_teams_status() -> dict[str, Any]:
@@ -114,14 +117,22 @@ def probe_teams_status() -> dict[str, Any]:
         wins = find_teams_meeting_windows()
         if not wins:
             return {"available": False, "window": None, "captions_active": False, "error": None}
-        w = wins[0]
-        title = (w.Name or "").strip()
-        pairs = read_caption_pairs(w)
+        best_title = (wins[0].Name or "").strip()[:100]
+        for w in wins[:3]:
+            pairs, _ = read_caption_pairs_with_anchor(w)
+            if pairs:
+                return {
+                    "available": True,
+                    "window": (w.Name or "").strip()[:100],
+                    "captions_active": True,
+                    "sample_count": len(pairs),
+                    "error": None,
+                }
         return {
             "available": True,
-            "window": title[:100],
-            "captions_active": len(pairs) > 0,
-            "sample_count": len(pairs),
+            "window": best_title,
+            "captions_active": False,
+            "sample_count": 0,
             "error": None,
         }
 
@@ -139,7 +150,7 @@ def _looks_like_speaker(txt: str) -> bool:
         return False
     if "/" in txt and not txt.endswith((".", "?", "!")):
         return True
-    # İsim formatı: 2-4 kelime, noktalama ile bitmiyor
+    # İsim formatı: 1-5 kelime, noktalama ile bitmiyor
     words = txt.split()
     if 1 <= len(words) <= 5 and not txt.endswith((".", "?", "!", ",")):
         if sum(1 for w in words if w[0].isupper()) >= max(1, len(words) - 1):
@@ -147,29 +158,8 @@ def _looks_like_speaker(txt: str) -> bool:
     return False
 
 
-def read_caption_pairs(win) -> list[tuple[str, str]]:
-    """Tek bir Teams penceresinden (raw_speaker, text) çiftlerini okur."""
-    # Önce bilinen RTT/Altyazı anchor'larını veya tüm derin TextControl'leri topla
-    texts: list[tuple[int, str, str]] = []
-    has_caption_ui = False
-    for depth, ch in _walk(win, max_depth=35, max_nodes=2500):
-        try:
-            ctype = ch.ControlTypeName
-            aid = (ch.AutomationId or "").lower()
-            name = (ch.Name or "").strip()
-        except Exception:
-            continue
-        if "caption" in aid or "rtt" in aid or name == "RTT":
-            has_caption_ui = True
-        if ctype == "TextControl" and name and not _is_system_text(name):
-            texts.append((depth, aid, name))
-
-    if not has_caption_ui and len(texts) < 2:
-        return []
-
-    # Aynı derinlikte (ör. d=21) ardışık [Konuşmacı, Metin] çiftlerini çıkar
+def _extract_pairs_from_texts(texts: list[tuple[int, str, str]]) -> list[tuple[str, str]]:
     pairs: list[tuple[str, str]] = []
-    # Önce explicit author/speaker AutomationId kontrolü
     i = 0
     while i < len(texts):
         depth, aid, txt = texts[i]
@@ -187,23 +177,92 @@ def read_caption_pairs(win) -> list[tuple[str, str]]:
     return pairs
 
 
-class TeamsCaptionWatcher:
-    """Arka planda Teams penceresini 0.5 sn aralıkla izleyip konuşmacı/metin akışı üretir."""
+def read_caption_pairs_with_anchor(root_ctrl, max_depth: int = 38, max_nodes: int = 8000) -> tuple[list[tuple[str, str]], Any]:
+    """Verilen pencere veya önbelleğe alınmış RTT konteynerinden (raw_speaker, text) çiftlerini okur.
+    Ayrıca daha hızlı sonraki okumalar için bulunan RTT/Altyazı konteyner düğümünü döndürür."""
+    texts: list[tuple[int, str, str]] = []
+    has_caption_ui = False
+    anchor_ctrl = None
 
-    def __init__(self, poll_interval: float = 0.5) -> None:
+    for depth, ch in _walk(root_ctrl, max_depth=max_depth, max_nodes=max_nodes):
+        try:
+            ctype = ch.ControlTypeName
+            aid = (ch.AutomationId or "").lower()
+            name = (ch.Name or "").strip()
+        except Exception:
+            continue
+        if "caption" in aid or "rtt" in aid or name == "RTT":
+            has_caption_ui = True
+            if anchor_ctrl is None and ctype in ("PaneControl", "GroupControl", "ListControl", "DocumentControl", "CustomControl"):
+                anchor_ctrl = ch
+        if ctype == "TextControl" and name and not _is_system_text(name):
+            texts.append((depth, aid, name))
+
+    if not has_caption_ui and len(texts) < 2:
+        return [], None
+
+    pairs = _extract_pairs_from_texts(texts)
+    # Çok uzun toplantılarda yalnızca son 30 satıra odaklan (kayan pencere)
+    if len(pairs) > 30:
+        pairs = pairs[-30:]
+    return pairs, anchor_ctrl
+
+
+def read_caption_pairs(win) -> list[tuple[str, str]]:
+    """Tek bir Teams penceresinden (raw_speaker, text) çiftlerini okur."""
+    pairs, _ = read_caption_pairs_with_anchor(win)
+    return pairs
+
+
+def _texts_similar(old: str, new: str) -> bool:
+    """Teams RTT'nin cümle içi kelime/büyük-küçük harf düzeltmelerini aynı satır olarak tanır."""
+    a = " ".join((old or "").lower().split())
+    b = " ".join((new or "").lower().split())
+    if not a or not b:
+        return False
+    if a == b or b.startswith(a) or a.startswith(b):
+        return True
+    wa, wb = a.split(), b.split()
+    # İlk kelimeler aynıysa veya ortak kelime oranı yüksekse aynı konuşma satırıdır
+    min_len = min(len(wa), len(wb))
+    if min_len >= 2:
+        prefix_same = 0
+        for x, y in zip(wa, wb):
+            if x == y:
+                prefix_same += 1
+            else:
+                break
+        if prefix_same >= min(2, min_len):
+            return True
+        common = len(set(wa) & set(wb))
+        if common / min_len >= 0.6:
+            return True
+    # Kısa/tek kelimelik düzeltmeler için karakter benzerliği
+    return difflib.SequenceMatcher(None, a, b).ratio() >= 0.65
+
+
+class TeamsCaptionWatcher:
+    """Arka planda Teams penceresini 0.3 sn aralıkla izleyip gerçek zamanlı konuşmacı/metin akışı üretir."""
+
+    def __init__(self, poll_interval: float = 0.3) -> None:
         self.poll_interval = poll_interval
         self._lock = threading.Lock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._t0 = 0.0
+        self.paused = False
         # Yakalanan konuşma satırları: [{"start", "end", "speaker", "role", "text"}]
         self.entries: list[dict[str, Any]] = []
+        # Her metin/satır değişiminde artar (WebSocket anlık itme için O(1) kontrol)
+        self.revision = 0
         # Kişi -> rol/ekip haritası (Persona kartlarını zenginleştirmek için)
         self.discovered_roles: dict[str, str] = {}
         # Hibrit mod için: [{"time", "speaker"}]
         self.speaker_timeline: list[dict[str, Any]] = []
         self.window_title: str | None = None
         self.last_error: str | None = None
+        self._cached_anchor: Any = None
+        self._empty_anchor_polls = 0
 
     def start(self, t0: float | None = None) -> None:
         self._t0 = t0 if t0 is not None else time.monotonic()
@@ -216,13 +275,13 @@ class TeamsCaptionWatcher:
         if self._thread is not None:
             self._thread.join(timeout=3)
             self._thread = None
+        self._cached_anchor = None
 
     def feed_pairs(self, pairs: list[tuple[str, str]], now_offset: float) -> None:
         """Okunan güncel (speaker, text) listesini mevcut entries ile birleştirir (test edilebilir)."""
-        if not pairs:
+        if not pairs or self.paused:
             return
         with self._lock:
-            # Teams ekranı son N satırı (kayan pencere) gösterir; mevcut entries kuyruğuyla örtüştür
             parsed = []
             for raw_spk, txt in pairs:
                 name, role = parse_speaker_identity(raw_spk)
@@ -235,40 +294,41 @@ class TeamsCaptionWatcher:
             if not parsed:
                 return
 
-            # Örtüşme noktası ara: son 15 kayıttan hangisi yeni pencerenin başlangıcıyla eşleşiyor?
-            tail_start = max(0, len(self.entries) - 20)
+            # Örtüşme noktası ara: mevcut son 25 kayıttan en yeni eşleşmeyi bul
+            tail_start = max(0, len(self.entries) - 25)
             match_idx = None
             for idx in range(len(self.entries) - 1, tail_start - 1, -1):
                 e = self.entries[idx]
-                # Yeni penceredeki herhangi bir elemanla eşleşme (aynı konuşmacı + aynı veya uzayan metin)
-                for p_idx, (name, _role, txt) in enumerate(parsed):
-                    if e["speaker"] == name and (
-                        e["text"] == txt or txt.startswith(e["text"]) or e["text"].startswith(txt)
-                    ):
-                        # Bu hizalama tutarlı mı?
+                for p_idx in range(len(parsed) - 1, -1, -1):
+                    name, _role, txt = parsed[p_idx]
+                    if e["speaker"] == name and _texts_similar(e["text"], txt):
                         match_idx = (idx, p_idx)
                         break
                 if match_idx is not None:
                     break
 
             if match_idx is None:
-                # Tamamen yeni satırlar
                 for name, role, txt in parsed:
                     self._append_entry(name, role, txt, now_offset)
                 return
 
             e_idx, p_idx = match_idx
-            # Eşleşen satırdan itibaren güncelle veya yenilerini ekle
+            # Eşleşen satırdan itibaren yerinde güncelle veya yenilerini ekle
             for k in range(p_idx, len(parsed)):
                 name, role, txt = parsed[k]
                 target = e_idx + (k - p_idx)
                 if target < len(self.entries):
                     cur = self.entries[target]
-                    if cur["speaker"] == name and len(txt) >= len(cur["text"]):
-                        if txt != cur["text"]:
+                    if cur["speaker"] == name and _texts_similar(cur["text"], txt):
+                        # Teams anlık düzeltme yaptığında (uzasa da hafif kısalsa da) güncelle
+                        if txt != cur["text"] and (len(txt) >= len(cur["text"]) - 6 or len(txt.split()) >= len(cur["text"].split())):
                             cur["text"] = txt
                             cur["end"] = round(now_offset, 2)
+                            self.revision += 1
                             self._touch_timeline(name, now_offset)
+                    elif target == len(self.entries) - 1 and cur["speaker"] != name:
+                        # Konuşmacı değiştiyse yeni satır ekle (eski satırı ezme)
+                        self._append_entry(name, role, txt, now_offset)
                 else:
                     self._append_entry(name, role, txt, now_offset)
 
@@ -280,6 +340,7 @@ class TeamsCaptionWatcher:
             "role": role,
             "text": txt,
         })
+        self.revision += 1
         self._touch_timeline(name, offset)
 
     def _touch_timeline(self, name: str, offset: float) -> None:
@@ -291,7 +352,6 @@ class TeamsCaptionWatcher:
         with self._lock:
             if not self.speaker_timeline:
                 return None
-            # En yakın önceki (veya çok yakın sonraki) konuşmacıyı bul
             chosen = None
             for ev in self.speaker_timeline:
                 if ev["time"] <= offset_sec + 1.0:
@@ -309,6 +369,41 @@ class TeamsCaptionWatcher:
                 for e in self.entries
             ]
 
+    def _poll_once(self) -> None:
+        if self.paused:
+            return
+        # 1. Önce önbelleğe alınmış RTT/Altyazı konteynerinden hızlıca oku (<20 ms)
+        if self._cached_anchor is not None:
+            try:
+                pairs, _ = read_caption_pairs_with_anchor(self._cached_anchor, max_depth=24, max_nodes=1200)
+                if pairs:
+                    self._empty_anchor_polls = 0
+                    self.feed_pairs(pairs, time.monotonic() - self._t0)
+                    return
+                self._empty_anchor_polls += 1
+                if self._empty_anchor_polls < 4:
+                    return
+            except Exception:
+                pass
+            # Konteyner geçersizleştiyse önbelleği sıfırla
+            self._cached_anchor = None
+            self._empty_anchor_polls = 0
+
+        # 2. Tam pencere keşfi (yalnızca başlangıçta veya konteyner koptuğunda çalışır)
+        wins = find_teams_meeting_windows()
+        if not wins:
+            return
+        for w in wins[:3]:
+            pairs, anchor = read_caption_pairs_with_anchor(w, max_depth=38, max_nodes=8000)
+            if pairs:
+                self.window_title = (w.Name or "").strip()[:100]
+                if anchor is not None:
+                    self._cached_anchor = anchor
+                    self._empty_anchor_polls = 0
+                self.feed_pairs(pairs, time.monotonic() - self._t0)
+                return
+        self.window_title = (wins[0].Name or "").strip()[:100]
+
     def _loop(self) -> None:
         if auto is None:
             self.last_error = "uiautomation yüklü değil"
@@ -316,14 +411,8 @@ class TeamsCaptionWatcher:
         with auto.UIAutomationInitializerInThread():
             while not self._stop.wait(self.poll_interval):
                 try:
-                    wins = find_teams_meeting_windows()
-                    if not wins:
-                        continue
-                    w = wins[0]
-                    self.window_title = (w.Name or "").strip()[:100]
-                    pairs = read_caption_pairs(w)
-                    if pairs:
-                        self.feed_pairs(pairs, time.monotonic() - self._t0)
+                    self._poll_once()
                 except Exception as exc:
                     self.last_error = str(exc)
+                    self._cached_anchor = None
                     log.debug("Teams UIA poll hatası: %s", exc)

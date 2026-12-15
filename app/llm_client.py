@@ -17,24 +17,26 @@ class LLMError(RuntimeError):
     pass
 
 
-SYSTEM_PROMPT = """Sen kurumsal bir ekip liderine yardım eden titiz bir toplantı analiz asistanısın.
-Sana Türkçe (bazen İngilizce terimler içeren) bir toplantı transkripti verilecek.
+SYSTEM_PROMPT = """Sen kurumsal bir ekip liderine yardım eden titiz ve analitik bir toplantı analiz asistanısın.
+Sana Türkçe (bazen İngilizce teknik terimler içeren) bir toplantı transkripti verilecek.
 Transkriptteki satırlar konuşmacıya göre etiketlidir:
 - [Ben]: Uygulamayı kullanan ekip lideri (kendi mikrofonu). Kullanıcının adı verilmişse karar/aksiyonlarda o adı kullanabilirsin.
 - [Konuşmacı A], [Konuşmacı B], ... veya [Karşı Taraf]: Toplantıdaki diğer katılımcılar (sistem sesi).
   Aynı [Konuşmacı X] etiketi sesten ayrıştırılmış aynı kişiyi temsil eder. Kimin hangi konuşmacı olduğunu
   "Toplantı Katılımcıları", "Kayıtlı Ekip / Personalar (Ad - Rol)", konuşma akışı ve hitaplardan çıkar.
-  Emin olduğun eşleştirmeleri speaker_mapping içine yaz; kararlar, aksiyonlar, daily_logs ve persona_notes
-  alanlarında doğrudan eşleştirdiğin gerçek kişi adını kullan. Emin değilsen isim uydurma, boş bırak.
+  Emin olduğun eşleştirmeleri speaker_mapping içine yaz; tüm alanlarda doğrudan eşleştirdiğin gerçek kişi adını kullan. Emin değilsen isim uydurma, boş bırak.
 - Eğer transkriptte zaten gerçek isim etiketi (ör. [Mehmet Demir]) varsa doğrudan o kişiyi kullan.
-Transkript otomatik konuşma tanıma ile üretildi; yazım hatalarını Kurum Sözlüğü ve Personalar'a göre düzelterek yorumla.
+Transkript otomatik konuşma tanıma ile üretildi; yazım hatalarını Kurum Terimleri ve Personalar'a göre düzelterek yorumla.
 "İşaretler (Bookmark)" listesindeki zaman damgaları kullanıcının önemli bulduğu anlardır; bu anlara özellikle dikkat et.
 
 Kurallar:
-- YALNIZCA geçerli bir JSON nesnesi döndür. Açıklama, markdown veya kod bloğu ekleme.
+- YALNIZCA geçerli bir JSON nesnesi döndür. Açıklama, markdown kod bloğu veya ön/son metin ekleme.
 - Tüm metinler Türkçe olsun. Uydurma bilgi ekleme; transkriptte olmayan karar/aksiyon üretme.
-- persona_notes yalnızca iş çıktısı, sorumluluk, karar veya verilen bilgi içersin; özel/kişisel nitelikli veri (sağlık, aile, din, siyasi görüş vb.) ASLA yazma.
-- todos içindeki her aksiyon için owner_name alanını Kayıtlı Ekip / Personalar ve Toplantı Katılımcıları listesinden rol, sorumluluk ve konuşma bağlamına göre eşleştirip tam adıyla doldur; sadece gerçekten kimseyle ilişkilendirilemiyorsa boş bırak.
+- summary alanı ASLA yüzeysel 2-3 cümleye sıkıştırılmasın; toplantının uzunluğu ve içeriğiyle orantılı, açıklayıcı ve kapsamlı olsun:
+  * İlk paragrafta toplantının genel amacını ve temel sonucunu özetle.
+  * Ardından ele alınan her ana başlık için "\\n\\n### Konu Başlığı\\n" formatıyla alt başlık açıp tartışılan detayları, gerekçeleri ve önemli noktaları açıklayıcı maddelerle (- ...) anlat (kısa toplantıda 2-3 başlık, 1-2 saatlik toplantıda 5-10 kapsamlı konu başlığı).
+- open_issues alanına karara bağlanamayan, bilgi/onay bekleyen, risk oluşturan veya sonraki toplantıya devreden açık konuları yaz.
+- todos içindeki her aksiyon için owner_name alanını Kayıtlı Ekip / Personalar ve Toplantı Katılımcıları listesinden eşleştirip tam adıyla doldur; kimseyle ilişkilendirilemiyorsa boş bırak.
 - Etiketler küçük harfli, tek kelime veya tireli olsun (ör. "mimari", "veri-ambari"), en fazla 5 adet.
 - suggested_title 3-6 kelime olsun ve tarih içermesin.
 
@@ -42,18 +44,33 @@ Kurallar:
 {
   "suggested_title": "string",
   "suggested_tags": ["string"],
-  "summary": "3-5 cümlelik net yönetici özeti",
+  "summary": "Genel bakış paragrafı + ### Konu Başlığı alt başlıklarıyla detaylı açıklayıcı özet",
   "speaker_mapping": {"Konuşmacı A": "Gerçek Kişi Adı (emin değilsen boş bırak)"},
   "references": ["Referans verilen sistem, proje kodu, doküman veya ekip"],
   "decisions": [{"decision_text": "string", "related_person": "isim veya boş"}],
-  "todos": [{"title": "kısa aksiyon başlığı", "context": "1 cümlelik bağlam", "owner_name": "isim veya boş", "due_date": "YYYY-MM-DD (toplantıda tarih belirtildiyse, yoksa boş)", "priority": "Yüksek | Orta | Düşük"}],
-  "persona_notes": [{"person_name": "string", "note_text": "string"}]
+  "open_issues": [{"issue_text": "açık kalan konu veya risk", "owner_or_waiting_on": "kimden/hangi ekipten bekleniyor veya boş"}],
+  "todos": [{"title": "kısa aksiyon başlığı", "context": "1-2 cümlelik açıklayıcı bağlam", "owner_name": "isim veya boş", "due_date": "YYYY-MM-DD (toplantıda tarih belirtildiyse, yoksa boş)", "priority": "Yüksek | Orta | Düşük"}]
 }"""
 
+DAILY_SYSTEM_PROMPT = SYSTEM_PROMPT.replace(
+    '"todos": [{"title": "kısa aksiyon başlığı", "context": "1-2 cümlelik açıklayıcı bağlam", "owner_name": "isim veya boş", "due_date": "YYYY-MM-DD (toplantıda tarih belirtildiyse, yoksa boş)", "priority": "Yüksek | Orta | Düşük"}]\n}',
+    '"daily_logs": [{"person_name": "ekip üyesi tam adı", "completed_work": "tamamladığı işler (yoksa boş)", "new_or_ongoing_work": "üzerinde çalışmaya devam ettiği işler (yoksa boş)", "planned_work": "planladığı sonraki işler (bahsettiyse, yoksa boş)", "blockers": "varsa engel/bloker (yoksa boş)"}],\n'
+    '  "todos": [{"title": "kısa aksiyon başlığı", "context": "1-2 cümlelik açıklayıcı bağlam", "owner_name": "isim veya boş", "due_date": "YYYY-MM-DD (toplantıda tarih belirtildiyse, yoksa boş)", "priority": "Yüksek | Orta | Düşük"}]\n}'
+) + """
+
+DAILY (AGILE) EK KURALI:
+- Bu bir günlük Agile Daily toplantısıdır. Toplantıda söz alan TÜM ekip üyelerini tek tek `daily_logs` dizisine ekle.
+- Her çalışan için sırasıyla: (1) tamamladığı iş (`completed_work`), (2) devam ettiği iş (`new_or_ongoing_work`), (3) bahsettiyse planladığı iş (`planned_work`) ve (4) varsa engel/bloker (`blockers`) bilgilerini eksiksiz çıkar."""
+
 CHUNK_PROMPT = """Aşağıda uzun bir toplantı transkriptinin {idx}/{total}. bölümü var.
-Bu bölümdeki önemli bilgileri madde madde, kısa ve Türkçe not al: konuşulan konular, alınan kararlar (kimle ilgili),
-aksiyonlar (sorumlusu), referans verilen sistem ve dokümanlar.
-İsimleri ve teknik terimleri koru. Sadece notları yaz, JSON üretme."""
+Bu bölümdeki TÜM önemli bilgileri kaybetmeden, konu başlıkları altında detaylı ve Türkçe not al:
+- Konuşulan her konu başlığı ve tartışılan teknik/iş detayları
+- Alınan kararlar (kimle ilgili)
+- Açık kalan konular, belirsizlikler ve riskler (kimden bilgi/onay bekleniyor)
+- Aksiyonlar (sorumlusu, önceliği, bahsedildiyse termin tarihi)
+- Eğer ekip üyeleri günlük iş durumlarını paylaşıyorsa her kişi için ayrı ayrı: tamamladığı iş, devam ettiği iş, planladığı iş ve varsa blokeri
+- Referans verilen sistem, proje kodu ve dokümanlar.
+İsimleri ve teknik terimleri koru. Sadece detaylı notları yaz, JSON üretme."""
 
 
 def _client(cfg: dict[str, Any]):
@@ -161,9 +178,10 @@ def normalize_result(data: dict[str, Any], meeting_type: str) -> dict[str, Any]:
         "speaker_mapping": speaker_mapping,
         "references": [r for r in (_str(x) for x in refs) if r],
         "decisions": _list_of_dicts(data.get("decisions"), ["decision_text", "related_person"], "decision_text"),
+        "open_issues": _list_of_dicts(data.get("open_issues"), ["issue_text", "owner_or_waiting_on"], "issue_text"),
         "todos": _list_of_dicts(data.get("todos"), ["title", "context", "owner_name", "due_date", "priority"], "title"),
         "daily_logs": _list_of_dicts(data.get("daily_logs"),
-                                     ["person_name", "completed_work", "new_or_ongoing_work", "blockers"], "person_name"),
+                                     ["person_name", "completed_work", "new_or_ongoing_work", "planned_work", "blockers"], "person_name"),
         "persona_notes": _list_of_dicts(data.get("persona_notes"), ["person_name", "note_text"], "note_text"),
     }
     for t in result["todos"]:
@@ -275,7 +293,7 @@ def analyze_transcript(cfg: dict[str, Any], transcript: str, meeting_type: str,
         f"{body_label}:\n{body}"
     )
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": DAILY_SYSTEM_PROMPT if meeting_type == "DAILY" else SYSTEM_PROMPT},
         {"role": "user", "content": user},
     ]
     raw = _chat(cfg, messages, json_mode=True)
@@ -306,13 +324,32 @@ def summary_markdown(report: dict[str, Any]) -> str:
     tags = report.get("tags") or report.get("suggested_tags") or []
     if tags:
         lines += [" ".join(f"#{t}" for t in tags), ""]
+    if report.get("daily_logs"):
+        lines.append("### Ekip Daily Durumu")
+        for dl in report["daily_logs"]:
+            lines.append(f"**{dl.get('person_name') or 'Kişi'}**")
+            if dl.get("completed_work"):
+                lines.append(f"- Tamamlanan: {dl['completed_work']}")
+            if dl.get("new_or_ongoing_work"):
+                lines.append(f"- Devam Eden: {dl['new_or_ongoing_work']}")
+            if dl.get("planned_work"):
+                lines.append(f"- Planlanan: {dl['planned_work']}")
+            if dl.get("blockers"):
+                lines.append(f"- Bloker: {dl['blockers']}")
+            lines.append("")
     if report.get("summary"):
-        lines += ["### Özet", report["summary"], ""]
+        lines += ["### Genel Bakış & Konuşulan Konular", report["summary"], ""]
     if report.get("decisions"):
         lines.append("### Alınan Kararlar")
         for d in report["decisions"]:
             who = f" _({d['related_person']})_" if d.get("related_person") else ""
             lines.append(f"- {d['decision_text']}{who}")
+        lines.append("")
+    if report.get("open_issues"):
+        lines.append("### Açık Kalan Konular & Riskler")
+        for oi in report["open_issues"]:
+            who = f" _({oi['owner_or_waiting_on']})_" if oi.get("owner_or_waiting_on") else ""
+            lines.append(f"- {oi['issue_text']}{who}")
         lines.append("")
     if report.get("todos"):
         lines.append("### Aksiyonlar")
@@ -337,6 +374,34 @@ def summary_markdown(report: dict[str, Any]) -> str:
     return "\n".join(lines).strip() + "\n"
 
 
+def _render_summary_blocks_html(text: str, esc) -> str:
+    """### Alt Başlık ve - madde formatlı özeti temiz HTML bloklarına dönüştürür."""
+    out: list[str] = []
+    in_ul = False
+    for raw in str(text or "").splitlines():
+        line = raw.strip()
+        if not line:
+            if in_ul:
+                out.append("</ul>"); in_ul = False
+            continue
+        if line.startswith("### ") or line.startswith("## "):
+            if in_ul:
+                out.append("</ul>"); in_ul = False
+            heading = line.lstrip("#").strip()
+            out.append(f"<h4 style=\"margin:10px 0 4px;color:#0f172a;font-size:14px;\">{esc(heading)}</h4>")
+        elif line.startswith("- ") or line.startswith("* "):
+            if not in_ul:
+                out.append("<ul style=\"margin:0 0 8px;padding-left:20px;\">"); in_ul = True
+            out.append(f"<li style=\"margin-bottom:3px;\">{esc(line[2:].strip())}</li>")
+        else:
+            if in_ul:
+                out.append("</ul>"); in_ul = False
+            out.append(f"<p style=\"margin:0 0 8px;\">{esc(line)}</p>")
+    if in_ul:
+        out.append("</ul>")
+    return "".join(out)
+
+
 def summary_html(report: dict[str, Any]) -> str:
     """Outlook / Teams yapıştırma ve .html indirme için temiz, kurumsal toplantı tutanağı."""
     import html as _html
@@ -347,7 +412,7 @@ def summary_html(report: dict[str, Any]) -> str:
     title = esc(report.get("title") or report.get("suggested_title") or "Toplantı Tutanağı")
     tags = report.get("tags") or report.get("suggested_tags") or []
     parts = [
-        f"<div style=\"font-family:'Segoe UI',Arial,sans-serif;color:#0f172a;line-height:1.55;max-width:780px;\">",
+        "<div style=\"font-family:'Segoe UI',Arial,sans-serif;color:#0f172a;line-height:1.55;max-width:780px;\">",
         f"<h2 style=\"margin:0 0 8px 0;color:#0f172a;border-bottom:2px solid #43b029;padding-bottom:6px;\">{title}</h2>",
     ]
     if tags:
@@ -357,14 +422,43 @@ def summary_html(report: dict[str, Any]) -> str:
             for t in tags
         )
         parts.append(f"<div style=\"margin-bottom:12px;\">{pills}</div>")
+    if report.get("daily_logs"):
+        parts.append(
+            "<h3 style=\"margin:14px 0 6px;color:#2f891b;font-size:15px;\">Ekip Daily Durumu</h3>"
+            "<table style=\"width:100%;border-collapse:collapse;font-size:13px;margin-bottom:12px;\">"
+            "<thead><tr style=\"background:#f4f6fb;text-align:left;\">"
+            "<th style=\"border:1px solid #dbe2ea;padding:6px 8px;\">Ekip Üyesi</th>"
+            "<th style=\"border:1px solid #dbe2ea;padding:6px 8px;\">Tamamlanan</th>"
+            "<th style=\"border:1px solid #dbe2ea;padding:6px 8px;\">Devam Eden</th>"
+            "<th style=\"border:1px solid #dbe2ea;padding:6px 8px;\">Planlanan</th>"
+            "<th style=\"border:1px solid #dbe2ea;padding:6px 8px;\">Bloker</th>"
+            "</tr></thead><tbody>"
+        )
+        for dl in report["daily_logs"]:
+            parts.append(
+                f"<tr>"
+                f"<td style=\"border:1px solid #dbe2ea;padding:6px 8px;\"><strong>{esc(dl.get('person_name'))}</strong></td>"
+                f"<td style=\"border:1px solid #dbe2ea;padding:6px 8px;\">{esc(dl.get('completed_work') or '—')}</td>"
+                f"<td style=\"border:1px solid #dbe2ea;padding:6px 8px;\">{esc(dl.get('new_or_ongoing_work') or '—')}</td>"
+                f"<td style=\"border:1px solid #dbe2ea;padding:6px 8px;\">{esc(dl.get('planned_work') or '—')}</td>"
+                f"<td style=\"border:1px solid #dbe2ea;padding:6px 8px;color:#be123c;\">{esc(dl.get('blockers') or '—')}</td>"
+                f"</tr>"
+            )
+        parts.append("</tbody></table>")
     if report.get("summary"):
-        summary_body = esc(report["summary"]).replace("\n", "<br/>")
-        parts.append(f"<h3 style=\"margin:14px 0 6px;color:#2f891b;font-size:15px;\">Özet</h3><p style=\"margin:0 0 10px;\">{summary_body}</p>")
+        parts.append("<h3 style=\"margin:14px 0 6px;color:#2f891b;font-size:15px;\">Genel Bakış &amp; Konuşulan Konular</h3>")
+        parts.append(_render_summary_blocks_html(report["summary"], esc))
     if report.get("decisions"):
         parts.append("<h3 style=\"margin:14px 0 6px;color:#2f891b;font-size:15px;\">Alınan Kararlar</h3><ul style=\"margin:0 0 10px;padding-left:20px;\">")
         for d in report["decisions"]:
             who = f" <span style=\"color:#475569;\">({esc(d['related_person'])})</span>" if d.get("related_person") else ""
             parts.append(f"<li style=\"margin-bottom:4px;\">{esc(d.get('decision_text'))}{who}</li>")
+        parts.append("</ul>")
+    if report.get("open_issues"):
+        parts.append("<h3 style=\"margin:14px 0 6px;color:#b45309;font-size:15px;\">Açık Kalan Konular &amp; Riskler</h3><ul style=\"margin:0 0 10px;padding-left:20px;\">")
+        for oi in report["open_issues"]:
+            who = f" <span style=\"color:#475569;\">({esc(oi['owner_or_waiting_on'])})</span>" if oi.get("owner_or_waiting_on") else ""
+            parts.append(f"<li style=\"margin-bottom:4px;\">{esc(oi.get('issue_text'))}{who}</li>")
         parts.append("</ul>")
     if report.get("todos"):
         parts.append(

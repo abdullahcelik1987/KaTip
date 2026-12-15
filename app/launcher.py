@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import json
 import logging
+from logging.handlers import RotatingFileHandler
 import os
 import shutil
 import socket
@@ -40,9 +41,42 @@ def _port_free(port: int) -> bool:
             return False
 
 
+def _focus_existing_katip_window() -> bool:
+    """Açık bir KâTip uygulama penceresi varsa ikinci pencere açmak yerine onu öne getirir."""
+    if sys.platform != "win32":
+        return False
+    try:
+        user32 = ctypes.windll.user32
+        found = []
+        WNDENUMPROC = ctypes.WINFUNCTYPE(ctypes.c_bool, ctypes.c_void_p, ctypes.c_void_p)
+
+        def cb(hwnd, _):
+            if user32.IsWindowVisible(hwnd):
+                length = user32.GetWindowTextLengthW(hwnd)
+                if 4 <= length <= 80:
+                    buf = ctypes.create_unicode_buffer(length + 1)
+                    user32.GetWindowTextW(hwnd, buf, length + 1)
+                    title = buf.value.strip()
+                    if title == "KâTip" or title.startswith("KâTip —") or title.startswith("KâTip -"):
+                        found.append(hwnd)
+                        return False
+            return True
+
+        user32.EnumWindows(WNDENUMPROC(cb), 0)
+        if found:
+            hwnd = found[0]
+            user32.ShowWindow(hwnd, 9)  # SW_RESTORE
+            user32.SetForegroundWindow(hwnd)
+            return True
+    except Exception:
+        pass
+    return False
+
+
 def open_app_window(url: str) -> None:
-    """KâTip'i Edge veya Chrome Uygulama Modu (--app) ile açar; bulunamazsa varsayılan tarayıcıya düşer.
-    Uygulama Modu hem adres çubuğunu gizler hem de sistem tepsisinden çıkışta pencerenin otomatik kapanmasını sağlar."""
+    """KâTip'i Edge veya Chrome Uygulama Modu (--app) ile açar; zaten açıksa mevcut pencereyi öne getirir."""
+    if _focus_existing_katip_window():
+        return
     if sys.platform == "win32":
         candidates = [
             Path(os.environ.get("ProgramFiles(x86)", r"C:\Program Files (x86)")) / r"Microsoft\Edge\Application\msedge.exe",
@@ -85,7 +119,9 @@ def main() -> None:
         if sys.stderr is None:
             sys.stderr = log_fh
 
-    handlers: list[logging.Handler] = [logging.FileHandler(log_path, encoding="utf-8")]
+    handlers: list[logging.Handler] = [
+        RotatingFileHandler(log_path, maxBytes=5 * 1024 * 1024, backupCount=3, encoding="utf-8")
+    ]
     if not is_pythonw:
         handlers.append(logging.StreamHandler(sys.stdout))
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s", handlers=handlers)

@@ -38,6 +38,18 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="KâTip", version=__version__, lifespan=lifespan)
 
+MAX_AUDIO_UPLOAD_BYTES = 500 * 1024 * 1024     # 500 MB
+MAX_PARQUET_UPLOAD_BYTES = 100 * 1024 * 1024   # 100 MB
+
+
+@app.middleware("http")
+async def security_headers_middleware(request, call_next):
+    resp = await call_next(request)
+    resp.headers.setdefault("X-Content-Type-Options", "nosniff")
+    resp.headers.setdefault("X-Frame-Options", "DENY")
+    resp.headers.setdefault("Referrer-Policy", "no-referrer")
+    return resp
+
 
 def bad_request(msg: str, code: int = 400):
     raise HTTPException(status_code=code, detail=msg)
@@ -127,8 +139,11 @@ def recording_status() -> dict[str, Any]:
 
 
 @app.post("/api/recording/analyze")
-def recording_analyze() -> dict[str, Any]:
-    """İnceleme ekranında LLM analizini yeniden dener."""
+def recording_analyze(body: dict = Body(default={})) -> dict[str, Any]:
+    """İnceleme ekranında LLM analizini (opsiyonel olarak yeni toplantı tipiyle) yeniden dener."""
+    mtype = body.get("meeting_type")
+    if mtype and str(mtype).upper() in ("GENERAL", "DAILY"):
+        session.meeting_type = str(mtype).upper()
     return session.analyze(background=True)
 
 
@@ -149,10 +164,13 @@ async def analyze_audio(
     pre_title: str = Form(""),
     agenda: str = Form(""),
     expected_speakers: str = Form(""),
+    meeting_type: str = Form("GENERAL"),
 ) -> dict[str, Any]:
-    raw = await file.read()
+    raw = await file.read(MAX_AUDIO_UPLOAD_BYTES + 1)
     if not raw:
         bad_request("Yüklenen ses dosyası boş.")
+    if len(raw) > MAX_AUDIO_UPLOAD_BYTES:
+        bad_request("Ses dosyası en fazla 500 MB olabilir.", 413)
     exp = int(expected_speakers) if expected_speakers.strip().isdigit() else None
     return session.analyze_audio_file(
         raw,
@@ -160,6 +178,7 @@ async def analyze_audio(
         pre_title=pre_title,
         agenda=agenda,
         expected_speakers=exp,
+        meeting_type=meeting_type,
     )
 
 
@@ -176,14 +195,26 @@ def prepare_shutdown() -> dict[str, Any]:
 @app.websocket("/ws/audio-levels")
 async def ws_levels(ws: WebSocket):
     await ws.accept()
+    last_rev = -1
     try:
         while True:
             if _shutdown_evt.is_set():
                 await ws.send_json({"event": "shutdown"})
                 await asyncio.sleep(0.15)
                 break
-            await ws.send_json(session.levels())
-            await asyncio.sleep(0.1)
+            payload = session.levels()
+            if payload.get("state") == "recording":
+                rev = session.live_revision()
+                if rev != last_rev:
+                    entries, seg_count = session.live_entries_tail(limit=25)
+                    payload["live_entries"] = entries
+                    payload["segment_count"] = seg_count
+                    payload["live_revision"] = rev
+                    last_rev = rev
+            else:
+                last_rev = -1
+            await ws.send_json(payload)
+            await asyncio.sleep(0.15)
     except (WebSocketDisconnect, RuntimeError):
         pass
     except Exception:  # bağlantı kapanmış olabilir
@@ -261,11 +292,6 @@ def search(q: Optional[str] = None, tag: Optional[str] = None, meeting_type: Opt
             "fts": db.fts_available}
 
 
-@app.get("/api/tags")
-def tags() -> dict[str, Any]:
-    return {"tags": services.all_tags(db)}
-
-
 @app.get("/api/meetings/{mid}")
 def meeting_get(mid: int) -> dict[str, Any]:
     m = services.get_meeting(db, mid)
@@ -311,6 +337,20 @@ def backups_list() -> dict[str, Any]:
 def backups_now() -> dict[str, Any]:
     info = db.backup_database(max_keep=5)
     return {"ok": True, "backup": info, "backups": db.list_backups()}
+
+
+@app.delete("/api/backups/{filename}")
+def backups_delete(filename: str) -> dict[str, Any]:
+    db.delete_backup(filename)
+    return {"ok": True, "backups": db.list_backups()}
+
+
+@app.post("/api/backups/{filename}/restore")
+def backups_restore(filename: str) -> dict[str, Any]:
+    if session.state in ("recording", "transcribing", "analyzing"):
+        raise RuntimeError("Aktif kayıt veya analiz sürerken yedek geri yüklenemez.")
+    res = db.restore_backup(filename)
+    return {"ok": True, **res, "backups": db.list_backups()}
 
 
 # ============================================================ aksiyonlar & daily
@@ -397,11 +437,6 @@ def todos_export_ado(body: dict = Body(default={})) -> Response:
                              "X-Exported-Count": str(len(todos))})
 
 
-@app.get("/api/daily")
-def daily(person: Optional[str] = None, date_from: Optional[str] = None, date_to: Optional[str] = None) -> dict[str, Any]:
-    return {"logs": services.list_daily(db, person, date_from, date_to), "people": services.daily_people(db)}
-
-
 # ============================================================ personalar
 @app.get("/api/personas")
 def personas() -> dict[str, Any]:
@@ -485,9 +520,14 @@ def archive_export(body: dict = Body(...)) -> Response:
 async def archive_import(file: UploadFile = File(...), overwrite: bool = Form(False)) -> dict[str, Any]:
     if not (file.filename or "").lower().endswith(".parquet"):
         bad_request("Yalnızca .parquet dosyaları içe aktarılabilir.")
+    raw = await file.read(MAX_PARQUET_UPLOAD_BYTES + 1)
+    if not raw:
+        bad_request("Yüklenen Parquet dosyası boş.")
+    if len(raw) > MAX_PARQUET_UPLOAD_BYTES:
+        bad_request("Parquet dosyası en fazla 100 MB olabilir.", 413)
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(delete=False, suffix=".parquet", dir=config.DATA_DIR) as tmp:
-        shutil.copyfileobj(file.file, tmp)
+        tmp.write(raw)
         tmp_path = Path(tmp.name)
     try:
         return parquet_io.import_parquet(db, tmp_path, overwrite=overwrite)

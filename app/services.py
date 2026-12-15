@@ -85,10 +85,12 @@ def _search_blob(payload: dict[str, Any]) -> str:
     parts: list[str] = []
     for d in payload.get("decisions") or []:
         parts += [_s(d.get("decision_text")), _s(d.get("related_person"))]
+    for oi in payload.get("open_issues") or []:
+        parts += [_s(oi.get("issue_text")), _s(oi.get("owner_or_waiting_on"))]
     for t in payload.get("todos") or []:
         parts += [_s(t.get("title")), _s(t.get("context")), _s(t.get("owner_name"))]
     for l in payload.get("daily_logs") or []:
-        parts += [_s(l.get(k)) for k in ("person_name", "completed_work", "new_or_ongoing_work", "blockers")]
+        parts += [_s(l.get(k)) for k in ("person_name", "completed_work", "new_or_ongoing_work", "planned_work", "blockers")]
     for n in payload.get("persona_notes") or []:
         parts += [_s(n.get("person_name")), _s(n.get("note_text"))]
     parts += normalize_tags(payload.get("tags"))
@@ -127,14 +129,23 @@ def insert_meeting(con, payload: dict[str, Any], save_transcript: bool = True) -
         bookmarks_json = payload.get("bookmarks_json") or "[]"
     else:
         bookmarks_json = json.dumps(bookmarks, ensure_ascii=False)
+    open_issues = payload.get("open_issues")
+    if open_issues is None:
+        open_issues_json = payload.get("open_issues_json") or "[]"
+    else:
+        clean_oi = [
+            {"issue_text": _s(o.get("issue_text")), "owner_or_waiting_on": _s(o.get("owner_or_waiting_on"))}
+            for o in open_issues if isinstance(o, dict) and _s(o.get("issue_text"))
+        ]
+        open_issues_json = json.dumps(clean_oi, ensure_ascii=False)
     refs = payload.get("references")
     references_text = _refs_to_text(refs) if refs is not None else _s(payload.get("references_text"))
     transcript = _s(payload.get("transcript")) if save_transcript else None
     duration = payload.get("duration_seconds")
     meeting_id = con.execute(
         """INSERT INTO meetings(meeting_uuid, title, meeting_type, tags, created_at, year_month,
-               duration_seconds, summary, references_text, bookmarks_json, transcript, is_archived, search_text)
-           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
+               duration_seconds, summary, references_text, bookmarks_json, open_issues_json, transcript, is_archived, search_text)
+           VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id""",
         [
             _s(payload.get("meeting_uuid")) or str(uuid.uuid4()),
             title,
@@ -146,6 +157,7 @@ def insert_meeting(con, payload: dict[str, Any], save_transcript: bool = True) -
             _s(payload.get("summary")),
             references_text,
             bookmarks_json,
+            open_issues_json,
             transcript or None,
             bool(payload.get("is_archived", False)),
             _search_blob(payload),
@@ -168,9 +180,9 @@ def insert_meeting(con, payload: dict[str, Any], save_transcript: bool = True) -
         if _s(l.get("person_name")):
             log_date = parse_dt(l.get("log_date")).date() if l.get("log_date") else when.date()
             con.execute(
-                "INSERT INTO daily_logs(meeting_id, log_date, person_name, completed_work, new_or_ongoing_work, blockers) VALUES (?,?,?,?,?,?)",
+                "INSERT INTO daily_logs(meeting_id, log_date, person_name, completed_work, new_or_ongoing_work, planned_work, blockers) VALUES (?,?,?,?,?,?,?)",
                 [meeting_id, log_date, _s(l["person_name"]), _opt(l.get("completed_work")),
-                 _opt(l.get("new_or_ongoing_work")), _opt(l.get("blockers"))])
+                 _opt(l.get("new_or_ongoing_work")), _opt(l.get("planned_work")), _opt(l.get("blockers"))])
     for n in payload.get("persona_notes") or []:
         if _s(n.get("person_name")) and _s(n.get("note_text")):
             pid = ensure_persona(con, n["person_name"])
@@ -230,6 +242,10 @@ def get_meeting(db: Database, mid: int) -> dict[str, Any] | None:
         m["bookmarks"] = json.loads(m.get("bookmarks_json") or "[]")
     except json.JSONDecodeError:
         m["bookmarks"] = []
+    try:
+        m["open_issues"] = json.loads(m.get("open_issues_json") or "[]")
+    except json.JSONDecodeError:
+        m["open_issues"] = []
     m["references"] = [r for r in (m.get("references_text") or "").splitlines() if r.strip()]
     m["decisions"] = [_jsonable(r) for r in db.query("SELECT * FROM decisions WHERE meeting_id=? ORDER BY id", [mid])]
     m["todos"] = [_jsonable(r) for r in db.query(
@@ -663,15 +679,33 @@ def persona_detail(db: Database, pid: int) -> dict[str, Any] | None:
                          FROM decisions d LEFT JOIN meetings m ON m.id = d.meeting_id
                          WHERE lower(d.related_person) = lower(?)""", [name]):
         items.append({**_jsonable(r), "kind": "decision"})
-    for r in db.query("""SELECT t.id, t.title AS text, t.context, t.status, t.created_at, t.meeting_id, m.title AS meeting_title
+    for r in db.query("""SELECT t.id, t.title AS text, t.context, t.status, t.priority, t.due_date, t.created_at, t.meeting_id, m.title AS meeting_title
                          FROM todos t LEFT JOIN meetings m ON m.id = t.meeting_id
                          WHERE lower(t.owner_name) = lower(?)""", [name]):
         items.append({**_jsonable(r), "kind": "todo"})
-    for r in db.query("""SELECT d.id, d.log_date AS created_at, d.completed_work, d.new_or_ongoing_work, d.blockers,
+    for r in db.query("""SELECT d.id, d.log_date AS created_at, d.completed_work, d.new_or_ongoing_work, d.planned_work, d.blockers,
                                 d.meeting_id, m.title AS meeting_title
                          FROM daily_logs d LEFT JOIN meetings m ON m.id = d.meeting_id
                          WHERE lower(d.person_name) = lower(?)""", [name]):
         items.append({**_jsonable(r), "kind": "daily"})
+    # Toplantılardaki Açık Kalan Konular (owner_or_waiting_on kişiyle eşleşiyorsa)
+    for m in db.query("SELECT id, title, created_at, open_issues_json FROM meetings WHERE open_issues_json IS NOT NULL AND open_issues_json != '[]'"):
+        try:
+            ois = json.loads(m.get("open_issues_json") or "[]")
+        except Exception:
+            ois = []
+        for idx, oi in enumerate(ois):
+            who = _s(oi.get("owner_or_waiting_on")).lower()
+            if who and (name.lower() in who or who == name.lower()):
+                items.append({
+                    "id": f"oi-{m['id']}-{idx}",
+                    "kind": "open_issue",
+                    "text": _s(oi.get("issue_text")),
+                    "context": f"Beklenen: {_s(oi.get('owner_or_waiting_on'))}",
+                    "created_at": _jsonable(m)["created_at"],
+                    "meeting_id": m["id"],
+                    "meeting_title": m["title"],
+                })
     items.sort(key=lambda i: str(i.get("created_at") or ""), reverse=True)
     return {**_jsonable(p), "timeline": items}
 

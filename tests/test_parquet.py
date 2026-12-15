@@ -24,8 +24,8 @@ def test_export_schema_and_roundtrip(fresh_db):
     con = duckdb.connect()
     cols = [r[0] for r in con.execute(f"DESCRIBE SELECT * FROM read_parquet('{path.as_posix()}')").fetchall()]
     assert cols == ["schema_version", "meeting_uuid", "title", "meeting_type", "tags", "created_at", "year_month",
-                    "duration_seconds", "summary", "references_text", "bookmarks_json", "transcript", "decisions_json",
-                    "todos_json", "daily_logs_json", "persona_notes_json"]
+                    "duration_seconds", "summary", "references_text", "bookmarks_json", "open_issues_json",
+                    "transcript", "decisions_json", "todos_json", "daily_logs_json", "persona_notes_json"]
     con.close()
     original = services.get_meeting(fresh_db, a)
 

@@ -73,6 +73,7 @@ def export_parquet(db: Database, *, scope: str, meeting_id: int | None = None, y
       SELECT '{SCHEMA_VERSION}' AS schema_version,
              m.meeting_uuid, m.title, m.meeting_type, m.tags, m.created_at, m.year_month,
              m.duration_seconds, m.summary, m.references_text, m.bookmarks_json,
+             COALESCE(m.open_issues_json, '[]') AS open_issues_json,
              {transcript_expr} AS transcript,
              COALESCE((SELECT to_json(list({{'decision_text': d.decision_text, 'related_person': d.related_person}} ORDER BY d.id))
                        FROM decisions d WHERE d.meeting_id = m.id)::VARCHAR, '[]') AS decisions_json,
@@ -82,7 +83,7 @@ def export_parquet(db: Database, *, scope: str, meeting_id: int | None = None, y
                        FROM todos t WHERE t.meeting_id = m.id)::VARCHAR, '[]') AS todos_json,
              COALESCE((SELECT to_json(list({{'log_date': CAST(l.log_date AS VARCHAR), 'person_name': l.person_name,
                                              'completed_work': l.completed_work, 'new_or_ongoing_work': l.new_or_ongoing_work,
-                                             'blockers': l.blockers}} ORDER BY l.id))
+                                             'planned_work': l.planned_work, 'blockers': l.blockers}} ORDER BY l.id))
                        FROM daily_logs l WHERE l.meeting_id = m.id)::VARCHAR, '[]') AS daily_logs_json,
              {persona_expr} AS persona_notes_json
       FROM meetings m WHERE m.id IN ({id_list}) ORDER BY m.created_at
@@ -146,6 +147,7 @@ def import_parquet(db: Database, path: Path | str, overwrite: bool = False) -> d
                 "summary": r.get("summary"),
                 "references_text": r.get("references_text"),
                 "bookmarks_json": r.get("bookmarks_json") or "[]",
+                "open_issues_json": r.get("open_issues_json") or "[]",
                 "transcript": r.get("transcript"),
                 "decisions": _loads(r.get("decisions_json")),
                 "todos": _loads(r.get("todos_json")),

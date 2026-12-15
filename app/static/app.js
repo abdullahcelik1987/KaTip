@@ -204,7 +204,8 @@
   function updateMemoryClearBtn() {
     const hasSearch = Boolean(($("memorySearchInput")?.value || "").trim());
     const hasFilter = hasSearch || Boolean(state.selectedTag)
-      || Boolean($("todoOwnerFilter")?.value) || Boolean($("todoAdoFilter")?.value);
+      || Boolean($("todoOwnerFilter")?.value) || Boolean($("todoAdoFilter")?.value)
+      || Boolean($("todoPriorityFilter")?.value);
     $("btnMemoryClear")?.classList.toggle("hidden", !hasFilter);
   }
 
@@ -257,7 +258,8 @@
       state.models.map((m) => `<option value="${esc(m)}">${esc(m)}</option>`).join("");
     mSel.value = aud.whisper_model || "";
     $("cfgAudioLang").value = aud.language || "tr";
-    $("cfgChunkSec").value = aud.chunk_seconds || 60;
+    $("cfgChunkSec").value = aud.chunk_seconds || 45;
+    if ($("cfgDefaultCaptureMode")) $("cfgDefaultCaptureMode").value = aud.default_capture_mode || "teams_rtt";
     $("cfgSaveTranscript").checked = aud.save_transcript !== false;
     $("cfgEnableDiarization").checked = aud.enable_diarization !== false;
     $("cfgUserName").value = state.config.user_name || "";
@@ -307,19 +309,24 @@
     $("audioUploadDetails").classList.toggle("hidden", state.studioFeedTab !== "audio");
   }
 
-  function renderLiveEntries(entries, fallbackText) {
+  function renderLiveEntries(entries, fallbackText, isActive = false) {
     const box = $("liveTailBox");
     if (!box) return;
+    const nearBottom = (box.scrollHeight - box.scrollTop - box.clientHeight) < 48;
     if (entries && entries.length) {
-      box.innerHTML = entries.map((e) => `
-        <div class="live-line">
-          ${e.time ? `<span class="live-line-time">${esc(e.time)}</span>` : ""}
-          <div>
-            ${e.speaker ? `<span class="live-line-speaker">${esc(e.speaker)}:</span>` : ""}
-            <span class="live-line-text">${esc(e.text)}</span>
-          </div>
-        </div>`).join("");
-      box.scrollTop = box.scrollHeight;
+      const lastIdx = entries.length - 1;
+      box.innerHTML = entries.map((e, idx) => {
+        const latest = isActive && idx === lastIdx;
+        return `
+          <div class="live-line ${latest ? "is-latest" : ""}">
+            ${e.time ? `<span class="live-line-time">${esc(e.time)}</span>` : ""}
+            <div style="flex:1; min-width:0;">
+              ${e.speaker ? `<span class="live-line-speaker">${esc(e.speaker)}:</span>` : ""}
+              <span class="live-line-text">${esc(e.text)}</span>${latest ? `<span class="live-pulse-dot" title="Canlı akıyor"></span>` : ""}
+            </div>
+          </div>`;
+      }).join("");
+      if (nearBottom) box.scrollTop = box.scrollHeight;
     } else if (fallbackText) {
       box.innerHTML = `<div class="live-line"><span class="live-line-text">${esc(fallbackText)}</span></div>`;
     } else {
@@ -376,8 +383,34 @@
       box.innerHTML = list.map((b) => `
         <div class="editable-row" style="align-items:center; justify-content:space-between;">
           <span class="mono small">${esc(b.filename)}</span>
-          <span class="small muted">${fmtDate(b.created_at)} · ${b.size_kb} KB</span>
+          <div class="row" style="gap:6px;">
+            <span class="small muted">${fmtDate(b.created_at)} · ${b.size_kb} KB</span>
+            <button type="button" class="btn btn-xs" data-restore-backup="${esc(b.filename)}" title="Bu yedekten veritabanını geri yükle">${ic("refresh")} Geri Yükle</button>
+            <button type="button" class="icon-del" data-del-backup="${esc(b.filename)}" title="Yedeği sil">${ic("trash")}</button>
+          </div>
         </div>`).join("");
+      box.querySelectorAll("[data-restore-backup]").forEach((btn) => {
+        btn.onclick = async () => {
+          const fname = btn.dataset.restoreBackup;
+          if (!confirm(`"${fname}" yedeğinden geri yüklemek istiyor musunuz?\n(Mevcut veritabanının güvenlik yedeği önce otomatik alınır.)`)) return;
+          try {
+            await api(`/api/backups/${encodeURIComponent(fname)}/restore`, { method: "POST" });
+            toast("Veritabanı yedekten geri yüklendi", "ok");
+            loadBackups(); loadMemory(); loadTodos(); loadPersonas();
+          } catch (e) { toast(e.message, "err"); }
+        };
+      });
+      box.querySelectorAll("[data-del-backup]").forEach((btn) => {
+        btn.onclick = async () => {
+          const fname = btn.dataset.delBackup;
+          if (!confirm(`"${fname}" yedek dosyasını silmek istiyor musunuz?`)) return;
+          try {
+            await api(`/api/backups/${encodeURIComponent(fname)}`, { method: "DELETE" });
+            toast("Yedek silindi", "ok");
+            loadBackups();
+          } catch (e) { toast(e.message, "err"); }
+        };
+      });
     } catch {}
   }
 
@@ -443,24 +476,44 @@
   function renderParticipantsPicker() {
     const box = $("participantsChips");
     if (!box) return;
-    const candidates = allParticipantCandidates();
-    if (!candidates.length) {
-      box.innerHTML = `<span class="small dim">Henüz kayıtlı persona yok — aşağıdan isim yazıp Enter'a basabilirsiniz.</span>`;
-    } else {
-      box.innerHTML = candidates.map((name) => {
-        const active = state.selectedParticipants.has(name);
-        return `<span class="chip clickable ${active ? "active" : ""}" data-pick-part="${esc(name)}">${active ? ic("check") : ic("user")} ${esc(name)}</span>`;
-      }).join("");
-      box.querySelectorAll("[data-pick-part]").forEach((el) => {
-        el.onclick = () => {
-          if (state.sessionState === "recording") return;
-          const n = el.dataset.pickPart;
-          if (state.selectedParticipants.has(n)) state.selectedParticipants.delete(n);
-          else state.selectedParticipants.add(n);
-          renderParticipantsPicker();
-        };
-      });
-    }
+    const selected = Array.from(state.selectedParticipants);
+    const frequent = [...(state.personasCache || [])]
+      .sort((a, b) =>
+        ((b.note_count || 0) + (b.decision_count || 0) + (b.open_todo_count || 0))
+        - ((a.note_count || 0) + (a.decision_count || 0) + (a.open_todo_count || 0))
+      )
+      .map((p) => p.full_name)
+      .filter((n) => n && !state.selectedParticipants.has(n))
+      .slice(0, 5);
+
+    const selectedHtml = selected.map((name) =>
+      `<span class="chip active">${ic("check")} ${esc(name)} <button type="button" class="chip-del" data-rm-part="${esc(name)}" title="Çıkar">×</button></span>`
+    ).join("");
+    const quickHtml = frequent.length
+      ? `<span class="small dim" style="margin-left:4px;">Sık görüşülenler:</span>` +
+        frequent.map((name) =>
+          `<span class="chip clickable" data-quick-part="${esc(name)}" title="Toplantıya ekle">${ic("plus")} ${esc(name)}</span>`
+        ).join("")
+      : "";
+
+    box.innerHTML = (selectedHtml || quickHtml)
+      ? `${selectedHtml}${quickHtml}`
+      : `<span class="small dim">Katılımcı seçilmedi (opsiyonel)</span>`;
+
+    box.querySelectorAll("[data-rm-part]").forEach((btn) => {
+      btn.onclick = () => {
+        if (state.sessionState === "recording") return;
+        state.selectedParticipants.delete(btn.dataset.rmPart);
+        renderParticipantsPicker();
+      };
+    });
+    box.querySelectorAll("[data-quick-part]").forEach((el) => {
+      el.onclick = () => {
+        if (state.sessionState === "recording") return;
+        state.selectedParticipants.add(el.dataset.quickPart);
+        renderParticipantsPicker();
+      };
+    });
   }
 
   async function loadDevices() {
@@ -533,6 +586,13 @@
         });
         if (d.state === "recording") {
           $("timerDisplay").textContent = fmtTime(d.elapsed);
+          // WebSocket üzerinden anlık canlı transkript güncellemesi (~150-300 ms)
+          if (Array.isArray(d.live_entries)) {
+            renderLiveEntries(d.live_entries, "", !d.paused);
+            if (typeof d.segment_count === "number" && !d.paused && state.captureMode === "teams_rtt") {
+              $("recMetaInfo").textContent = `Canlı kayıt sürüyor · Teams satırları: ${d.segment_count}`;
+            }
+          }
           // Mikrofon mute (sessizlik) tespiti — yalnızca sesli modlarda ve duraklatılmamışken
           const usesAudio = state.captureMode === "teams_hybrid" || state.captureMode === "audio_only";
           if (usesAudio && !d.paused) {
@@ -603,6 +663,7 @@
       state.isPaused = isPaused;
       $("studioHero").classList.toggle("is-recording", isRec && !isPaused);
       $("studioHero").classList.toggle("is-paused", isPaused);
+      $("captureModeToggle")?.classList.toggle("is-locked", isRec);
       $("btnStartRec").classList.toggle("hidden", !isIdle);
       $("btnPauseRec").classList.toggle("hidden", !isRec);
       $("btnStopRec").classList.toggle("hidden", !isRec);
@@ -621,12 +682,14 @@
       if (isIdle) {
         $("timerDisplay").textContent = "00:00:00";
         $("recMetaInfo").textContent = "Kayıt için hazır";
+        $("liveTailBox").classList.remove("is-live-tall");
         $("liveTailBox").innerHTML = LIVE_IDLE_HTML;
         $("bookmarksList").innerHTML = "";
         $("recWarnings").classList.add("hidden");
       }
       if (isRec) {
         if (state.studioFeedTab !== "live") setStudioFeedTab("live");
+        $("liveTailBox").classList.add("is-live-tall");
         $("timerDisplay").textContent = fmtTime(st.elapsed);
         $("recMetaInfo").textContent = isPaused
           ? "Kayıt duraklatıldı — devam etmek için 'Devam Et'e tıklayın"
@@ -635,7 +698,7 @@
               : `Canlı kayıt sürüyor · İşlenen parça: ${st.segment_count} · Kuyrukta: ${st.pending_chunks}`);
         renderLiveEntries(st.live_entries || [], st.live_tail || (st.capture_mode === "teams_rtt"
           ? "Teams RTT / Canlı Altyazı metni bekleniyor..."
-          : "Konuşma bekleniyor..."));
+          : "Konuşma bekleniyor..."), !isPaused);
         renderBookmarks(st.bookmarks || []);
         const w = $("recWarnings");
         if (st.warnings && st.warnings.length) {
@@ -691,17 +754,100 @@
     }, 600);
   }
 
+  function renderRichSummaryHtml(text) {
+    const lines = String(text || "").split(/\r?\n/);
+    const out = [];
+    let inUl = false;
+    for (const raw of lines) {
+      const line = raw.trim();
+      if (!line) {
+        if (inUl) { out.push("</ul>"); inUl = false; }
+        continue;
+      }
+      if (line.startsWith("### ") || line.startsWith("## ")) {
+        if (inUl) { out.push("</ul>"); inUl = false; }
+        out.push(`<h4>${esc(line.replace(/^#+\s*/, ""))}</h4>`);
+      } else if (line.startsWith("- ") || line.startsWith("* ")) {
+        if (!inUl) { out.push("<ul>"); inUl = true; }
+        out.push(`<li>${esc(line.slice(2).trim())}</li>`);
+      } else {
+        if (inUl) { out.push("</ul>"); inUl = false; }
+        out.push(`<p>${esc(line)}</p>`);
+      }
+    }
+    if (inUl) out.push("</ul>");
+    return `<div class="summary-rich">${out.join("")}</div>`;
+  }
+
   function renderReviewReport(transcript) {
     const r = state.report;
     $("reviewTitleInput").value = r.title || "";
     $("reviewSummaryInput").value = r.summary || "";
     $("reviewTranscriptBox").textContent = transcript || "(Transkript boş)";
+    const curType = r.meeting_type === "DAILY" ? "DAILY" : "GENERAL";
+    $("reviewTypeToggle")?.querySelectorAll("button").forEach((b) => {
+      b.classList.toggle("active", b.dataset.rtype === curType);
+    });
+    $("btnReviewReanalyzeType")?.classList.add("hidden");
+    renderReviewDailyLogs();
     renderReviewTags();
     renderReviewDecisions();
+    renderReviewOpenIssues();
     renderReviewReferences();
     renderReviewTodos();
-    renderReviewPersonaNotes();
     renderSpeakerMappingBar();
+  }
+
+  function renderReviewDailyLogs() {
+    const wrap = $("reviewDailyWrap");
+    const box = $("reviewDailyList");
+    if (!wrap || !box) return;
+    const list = state.report.daily_logs || (state.report.daily_logs = []);
+    const show = state.report.meeting_type === "DAILY" || list.length > 0;
+    wrap.classList.toggle("hidden", !show);
+    if (!show) return;
+    if (!list.length) {
+      box.innerHTML = `<div class="small dim">Daily kişi kaydı yok. "+ Kişi Ekle" ile ekleyebilirsiniz.</div>`;
+      return;
+    }
+    box.innerHTML = list.map((dl, i) => `
+      <div class="editable-row">
+        <div class="fields" style="grid-template-columns: 1fr 1.4fr 1.4fr 1.2fr 1fr;">
+          <input type="text" list="personaDatalist" data-k="person_name" data-i="${i}" value="${esc(dl.person_name)}" placeholder="Ekip üyesi *" />
+          <input type="text" data-k="completed_work" data-i="${i}" value="${esc(dl.completed_work)}" placeholder="Tamamlanan iş" />
+          <input type="text" data-k="new_or_ongoing_work" data-i="${i}" value="${esc(dl.new_or_ongoing_work)}" placeholder="Devam eden iş" />
+          <input type="text" data-k="planned_work" data-i="${i}" value="${esc(dl.planned_work)}" placeholder="Planlanan iş" />
+          <input type="text" data-k="blockers" data-i="${i}" value="${esc(dl.blockers)}" placeholder="Bloker (varsa)" />
+        </div>
+        <button class="icon-del" data-del="${i}" title="Sil">${ic("x")}</button>
+      </div>`).join("");
+    box.querySelectorAll("input").forEach((inp) => {
+      inp.oninput = () => { list[+inp.dataset.i][inp.dataset.k] = inp.value; scheduleDraftSave(); };
+    });
+    box.querySelectorAll("[data-del]").forEach((b) => {
+      b.onclick = () => { list.splice(+b.dataset.del, 1); renderReviewDailyLogs(); scheduleDraftSave(); };
+    });
+  }
+
+  function renderReviewOpenIssues() {
+    const list = state.report.open_issues || (state.report.open_issues = []);
+    const box = $("reviewOpenIssuesList");
+    if (!box) return;
+    if (!list.length) { box.innerHTML = `<div class="small dim">Açık kalan konu yok.</div>`; return; }
+    box.innerHTML = list.map((oi, i) => `
+      <div class="editable-row">
+        <div class="fields">
+          <input type="text" data-k="issue_text" data-i="${i}" value="${esc(oi.issue_text)}" placeholder="Açık kalan konu veya risk..." />
+          <input type="text" class="small muted" data-k="owner_or_waiting_on" data-i="${i}" value="${esc(oi.owner_or_waiting_on)}" placeholder="Kimden / hangi ekipten bekleniyor (opsiyonel)" />
+        </div>
+        <button class="icon-del" data-del="${i}" title="Sil">${ic("x")}</button>
+      </div>`).join("");
+    box.querySelectorAll("input").forEach((inp) => {
+      inp.oninput = () => { list[+inp.dataset.i][inp.dataset.k] = inp.value; scheduleDraftSave(); };
+    });
+    box.querySelectorAll("[data-del]").forEach((b) => {
+      b.onclick = () => { list.splice(+b.dataset.del, 1); renderReviewOpenIssues(); scheduleDraftSave(); };
+    });
   }
 
   function renderSpeakerMappingBar() {
@@ -795,26 +941,6 @@
     });
     box.querySelectorAll("[data-del]").forEach((b) => {
       b.onclick = () => { list.splice(+b.dataset.del, 1); renderReviewTodos(); scheduleDraftSave(); };
-    });
-  }
-
-  function renderReviewPersonaNotes() {
-    const list = state.report.persona_notes || (state.report.persona_notes = []);
-    const box = $("reviewPersonaNotesList");
-    if (!list.length) { box.innerHTML = `<div class="small dim">Persona iş notu yok.</div>`; return; }
-    box.innerHTML = list.map((n, i) => `
-      <div class="editable-row">
-        <div class="fields" style="grid-template-columns: 1fr 3fr;">
-          <input type="text" data-k="person_name" data-i="${i}" value="${esc(n.person_name)}" placeholder="Kişi adı" />
-          <input type="text" data-k="note_text" data-i="${i}" value="${esc(n.note_text)}" placeholder="İş çıktısı / sorumluluk notu" />
-        </div>
-        <button class="icon-del" data-del="${i}" title="Sil">${ic("x")}</button>
-      </div>`).join("");
-    box.querySelectorAll("input").forEach((inp) => {
-      inp.oninput = () => { list[+inp.dataset.i][inp.dataset.k] = inp.value; scheduleDraftSave(); };
-    });
-    box.querySelectorAll("[data-del]").forEach((b) => {
-      b.onclick = () => { list.splice(+b.dataset.del, 1); renderReviewPersonaNotes(); scheduleDraftSave(); };
     });
   }
 
@@ -1172,11 +1298,13 @@
             <h3 style="margin:0 0 4px;">${esc(m.title)}</h3>
             <div class="small muted">
               ${fmtDate(m.created_at)}
+              ${m.meeting_type === "DAILY" ? ` · <span class="pill accent">Daily</span>` : ""}
               ${m.duration_seconds ? ` · Süre: ${fmtTime(m.duration_seconds)}` : ""}
               ${m.is_archived ? ` · <span class="pill warn">Arşivlendi</span>` : ""}
             </div>
           </div>
           <div class="row">
+            <button class="btn btn-sm" id="btnDetailEditMeeting" title="Toplantı başlığını, etiketlerini ve özetini düzenle">${ic("edit")} Düzenle</button>
             <button class="btn btn-sm" id="btnDetailCopyMd" title="Outlook ve Teams'e yapıştırılabilir tutanak kopyala">${ic("copy")} E-posta / Teams</button>
             <button class="btn btn-xs" id="btnDetailDlMd" title="Markdown (.md) indir">${ic("download")} .md</button>
             <button class="btn btn-xs" id="btnDetailDlHtml" title="HTML (.html) indir">${ic("download")} .html</button>
@@ -1184,14 +1312,45 @@
             <button class="btn btn-sm btn-danger" id="btnDetailDelete">${ic("trash")} Sil</button>
           </div>
         </div>
+        <div class="card hidden mb-12" id="detailEditMeetingForm" style="background:var(--bg-input); padding:14px;">
+          <div class="grid-2 mb-8">
+            <label class="field">Toplantı Başlığı * <input type="text" id="detailEditTitle" value="${esc(m.title)}" /></label>
+            <label class="field">Etiketler (virgülle) <input type="text" id="detailEditTags" value="${esc((m.tags || []).join(", "))}" /></label>
+          </div>
+          <label class="field mb-8">Genel Bakış &amp; Konuşulan Konular
+            <textarea id="detailEditSummary" rows="6">${esc(m.summary || "")}</textarea>
+          </label>
+          <div class="row">
+            <button class="btn btn-primary btn-sm" id="btnDetailSaveMeeting">${ic("save")} Değişiklikleri Kaydet</button>
+            <button class="btn btn-ghost btn-sm" id="btnDetailCancelMeeting">İptal</button>
+          </div>
+        </div>
         ${(m.tags || []).length ? `<div class="chips mb-12">${m.tags.map((t) => `<span class="chip">#${esc(t)}</span>`).join("")}</div>` : ""}
-        ${m.summary ? `<div class="mb-12"><div class="small muted mb-8">Yönetici Özeti</div><div>${esc(m.summary)}</div></div>` : ""}
+        ${(m.daily_logs || []).length ? `
+          <div class="mb-12">
+            <div class="small muted mb-8" style="font-weight:600;">${ic("users")} Ekip Daily Durumu</div>
+            ${m.daily_logs.map((dl) => `
+              <div class="daily-card">
+                <strong>${esc(dl.person_name)}</strong>
+                <div class="daily-cols-4">
+                  <div class="daily-col done"><div class="small dim mb-8">Tamamlanan</div>${esc(dl.completed_work || "—")}</div>
+                  <div class="daily-col"><div class="small dim mb-8">Devam Eden</div>${esc(dl.new_or_ongoing_work || "—")}</div>
+                  <div class="daily-col"><div class="small dim mb-8">Planlanan</div>${esc(dl.planned_work || "—")}</div>
+                  ${dl.blockers ? `<div class="daily-col blocker"><div class="small mb-8" style="color:var(--danger); font-weight:600;">Bloker / Engel</div>${esc(dl.blockers)}</div>` : ""}
+                </div>
+              </div>`).join("")}
+          </div>` : ""}
+        ${m.summary ? `<div class="mb-12"><div class="small muted mb-8" style="font-weight:600;">Genel Bakış &amp; Konuşulan Konular</div>${renderRichSummaryHtml(m.summary)}</div>` : ""}
         ${(m.decisions || []).length ? `
-          <div class="mb-12"><div class="small muted mb-8">Alınan Kararlar</div>
+          <div class="mb-12"><div class="small muted mb-8" style="font-weight:600;">Alınan Kararlar</div>
             <ul style="margin:0; padding-left:18px;">${m.decisions.map((d) => `<li>${esc(d.decision_text)}${d.related_person ? ` <span class="muted">(${esc(d.related_person)})</span>` : ""}</li>`).join("")}</ul>
           </div>` : ""}
+        ${(m.open_issues || []).length ? `
+          <div class="mb-12"><div class="small muted mb-8" style="font-weight:600; color:var(--warn);">Açık Kalan Konular &amp; Riskler</div>
+            <ul style="margin:0; padding-left:18px;">${m.open_issues.map((oi) => `<li>${esc(oi.issue_text)}${oi.owner_or_waiting_on ? ` <span class="muted">(${esc(oi.owner_or_waiting_on)})</span>` : ""}</li>`).join("")}</ul>
+          </div>` : ""}
         ${(m.references || []).length ? `
-          <div class="mb-12"><div class="small muted mb-8">Referanslar</div>
+          <div class="mb-12"><div class="small muted mb-8" style="font-weight:600;">Referanslar</div>
             <div class="chips">${m.references.map((r) => `<span class="pill">${esc(r)}</span>`).join("")}</div>
           </div>` : ""}
 
@@ -1245,6 +1404,20 @@
       </div>`;
 
     const refreshAll = async () => { await loadMeetingDetail(mid); loadMemory(); loadTodos(); };
+
+    $("btnDetailEditMeeting").onclick = () => $("detailEditMeetingForm").classList.toggle("hidden");
+    $("btnDetailCancelMeeting").onclick = () => $("detailEditMeetingForm").classList.add("hidden");
+    $("btnDetailSaveMeeting").onclick = async () => {
+      const title = $("detailEditTitle").value.trim();
+      if (!title) return toast("Başlık boş olamaz", "err");
+      const tags = $("detailEditTags").value.split(",").map((s) => s.trim()).filter(Boolean);
+      await api(`/api/meetings/${mid}`, {
+        method: "PATCH",
+        body: { title, tags, summary: $("detailEditSummary").value },
+      });
+      toast("Toplantı güncellendi", "ok");
+      refreshAll();
+    };
 
     $("btnDetailCopyMd").onclick = async () => {
       const res = await api(`/api/meetings/${mid}/markdown`);
@@ -1336,6 +1509,11 @@
       const hay = `${p.full_name || ""} ${p.role_or_team || ""} ${p.email || ""} ${p.aliases || ""}`.toLowerCase();
       return hay.includes(q);
     });
+    if (state.personaSort === "open") {
+      list.sort((a, b) => (b.open_todo_count || 0) - (a.open_todo_count || 0) || a.full_name.localeCompare(b.full_name, "tr"));
+    } else {
+      list.sort((a, b) => a.full_name.localeCompare(b.full_name, "tr"));
+    }
     const cnt = $("personasCountLabel");
     if (cnt) cnt.textContent = `${list.length}`;
     if (!list.length) {
@@ -1369,23 +1547,25 @@
     loadMeetingDetail(mid);
   }
 
+  const TR_MONTH_NAMES = [
+    "Ocak", "Şubat", "Mart", "Nisan", "Mayıs", "Haziran",
+    "Temmuz", "Ağustos", "Eylül", "Ekim", "Kasım", "Aralık",
+  ];
+
   async function loadPersonaDetail(pid) {
     state.selectedPersonaId = pid;
     document.querySelectorAll("[data-pid]").forEach((el) => el.classList.toggle("active", +el.dataset.pid === pid));
     const p = await api(`/api/personas/${pid}`);
-    const kindLabels = { note: "Toplantı Notu", manual_note: "Manuel Not", decision: "Karar", todo: "Aksiyon", daily: "Daily" };
-    const tl = (p.timeline || []).filter((i) => i.kind !== "daily");
+    const kindLabels = { note: "Manuel Not", manual_note: "Manuel Not", decision: "Karar", todo: "Aksiyon", daily: "Daily", open_issue: "Açık Konu" };
+    const tl = p.timeline || [];
+    const openTodos = tl.filter((i) => i.kind === "todo" && i.status === "OPEN");
     const counts = {
       all: tl.length,
-      decision: tl.filter((i) => i.kind === "decision").length,
       todo: tl.filter((i) => i.kind === "todo").length,
+      decision: tl.filter((i) => i.kind === "decision").length,
+      daily: tl.filter((i) => i.kind === "daily").length,
       note: tl.filter((i) => i.kind === "note" || i.kind === "manual_note").length,
     };
-    const filtered = tl.filter((i) => {
-      if (state.personaTimelineFilter === "all") return true;
-      if (state.personaTimelineFilter === "note") return i.kind === "note" || i.kind === "manual_note";
-      return i.kind === state.personaTimelineFilter;
-    });
     const aliases = (p.aliases || "").split(",").map((s) => s.trim()).filter(Boolean);
     const panel = $("personaDetailPanel");
     panel.innerHTML = `
@@ -1409,7 +1589,7 @@
           </div>
         </div>
 
-        <!-- Inline Profil Düzenleme Formu (Düzenle butonuna basınca açılır) -->
+        <!-- Inline Profil Düzenleme Formu -->
         <div class="card hidden mb-12" id="personaEditForm" style="background:var(--bg-input); padding:14px;">
           <div class="grid-2 mb-8">
             <label class="field">Ad Soyad * <input type="text" id="editPersonaName" value="${esc(p.full_name)}" /></label>
@@ -1426,44 +1606,159 @@
           </div>
         </div>
 
+        <!-- En Üstte: Açık Aksiyonlar Özeti (Toplantı Öncesi Hızlı Bakış) -->
+        ${openTodos.length ? `
+          <div class="persona-open-box">
+            <div class="row-between">
+              <strong class="small row" style="gap:6px;">
+                ${ic("bolt")} Açık Aksiyonlar (${openTodos.length})
+              </strong>
+              <span class="small dim">Tek tıkla kapatabilir veya ilgili toplantıya gidebilirsiniz</span>
+            </div>
+            ${openTodos.map((t) => {
+              const overdue = isOverdue(t.due_date, "OPEN");
+              return `
+                <div class="persona-open-row">
+                  <div class="row" style="gap:6px; flex:1; min-width:200px;">
+                    <span style="font-weight:600; font-size:13px;">${esc(t.text)}</span>
+                    ${prioPillHtml(t.priority)}
+                    ${t.due_date ? `<span class="pill ${overdue ? "danger" : ""}">${ic("calendar")} ${esc(t.due_date)}${overdue ? " · Gecikmiş" : ""}</span>` : ""}
+                    ${t.meeting_id && t.meeting_title ? `<a class="meeting-link" data-jump-meeting="${t.meeting_id}">${esc(t.meeting_title)} →</a>` : ""}
+                  </div>
+                  <button type="button" class="btn btn-xs btn-success" data-p-close-todo="${t.id}">${ic("check")} Kapat</button>
+                </div>`;
+            }).join("")}
+          </div>` : ""}
+
         <!-- Hızlı Manuel İş Notu -->
         <div class="row mb-12">
           <input type="text" id="personaNewNoteInput" placeholder="Manuel iş notu ekle (Enter ile kaydeder)..." style="flex:1;" />
           <button class="btn btn-primary btn-sm" id="btnAddPersonaManualNote">${ic("plus")} Not Ekle</button>
         </div>
 
-        <!-- Zaman Tüneli Filtre Çipleri -->
-        <div class="row-between mb-12">
+        <!-- Güncel 5 Filtre Çipi + Kişi İçi Hızlı Arama -->
+        <div class="row-between mb-12" style="gap:10px;">
           <div class="chips" id="personaTlFilters">
             ${[
               ["all", `Tümü (${counts.all})`],
-              ["decision", `Kararlar (${counts.decision})`],
               ["todo", `Aksiyonlar (${counts.todo})`],
-              ["note", `Notlar (${counts.note})`],
+              ["decision", `Kararlar (${counts.decision})`],
+              ["daily", `Daily (${counts.daily})`],
+              ["note", `Manuel Notlar (${counts.note})`],
             ].map(([k, lbl]) => `<span class="chip clickable ${state.personaTimelineFilter === k ? "active" : ""}" data-tl-filter="${k}">${lbl}</span>`).join("")}
+          </div>
+          <div class="search-input-wrap" style="max-width:250px; min-width:170px;">
+            <svg class="ic ic-sm muted search-input-icon"><use href="#ic-search"/></svg>
+            <input type="search" id="personaTlSearch" placeholder="Bu kişinin geçmişinde ara..." style="padding:6px 10px 6px 32px; font-size:12px;" />
           </div>
         </div>
 
-        ${filtered.length ? filtered.map((item) => `
-          <div class="timeline-item kind-${esc(item.kind)}">
-            <div class="row-between">
-              <div class="row">
-                <span class="pill accent">${kindLabels[item.kind] || item.kind}</span>
-                ${item.kind === "todo" ? `<span class="pill ${item.status === "OPEN" ? "warn" : "ok"}">${item.status === "OPEN" ? "Açık" : "Kapalı"}</span>` : ""}
-                <span class="small dim">${fmtDate(item.created_at)}</span>
-                ${item.meeting_id && item.meeting_title
-                  ? `<a class="meeting-link" data-jump-meeting="${item.meeting_id}" title="Toplantı detayına git">· ${esc(item.meeting_title)} →</a>`
-                  : ""}
-              </div>
-              ${item.kind === "manual_note" || item.kind === "note" ? `<button class="icon-del" data-del-pnote="${item.id}" title="Notu sil">${ic("trash")}</button>` : ""}
-            </div>
-            <div class="mt-8">
-              ${item.kind === "daily"
-                ? `<div class="small">Biten: ${esc(item.completed_work || "—")} | Devam: ${esc(item.new_or_ongoing_work || "—")} | Engel: ${esc(item.blockers || "Yok")}</div>`
-                : `<div>${esc(item.text || "")}</div>${item.context ? `<div class="small muted">${esc(item.context)}</div>` : ""}`}
-            </div>
-          </div>`).join("") : emptyStateHtml("doc", "Bu filtrede kayıt yok", "Diğer filtreleri seçebilir veya yeni iş notu ekleyebilirsiniz.")}
+        <!-- Açılır-Kapanır YIL > AY Zaman Tüneli -->
+        <div id="personaTimelineContainer"></div>
       </div>`;
+
+    const renderPersonaTimeline = () => {
+      const container = $("personaTimelineContainer");
+      const q = ($("personaTlSearch")?.value || "").trim().toLowerCase();
+      const filtered = tl.filter((i) => {
+        if (state.personaTimelineFilter === "note" && i.kind !== "note" && i.kind !== "manual_note") return false;
+        if (state.personaTimelineFilter !== "all" && state.personaTimelineFilter !== "note" && i.kind !== state.personaTimelineFilter) return false;
+        if (!q) return true;
+        const blob = [i.text, i.context, i.meeting_title, i.completed_work, i.new_or_ongoing_work, i.planned_work, i.blockers]
+          .filter(Boolean).join(" ").toLowerCase();
+        return blob.includes(q);
+      });
+
+      if (!filtered.length) {
+        container.innerHTML = emptyStateHtml("doc", "Bu filtrede kayıt yok", "Diğer filtreleri seçebilir, aramayı temizleyebilir veya yeni iş notu ekleyebilirsiniz.");
+        return;
+      }
+
+      // YIL > AY hiyerarşisinde grupla
+      const yearsMap = new Map();
+      for (const item of filtered) {
+        const dt = String(item.created_at || "");
+        const year = /^\d{4}/.test(dt) ? dt.slice(0, 4) : "Diğer";
+        const ym = /^\d{4}-\d{2}/.test(dt) ? dt.slice(0, 7) : `${year}-00`;
+        if (!yearsMap.has(year)) yearsMap.set(year, new Map());
+        const mMap = yearsMap.get(year);
+        if (!mMap.has(ym)) mMap.set(ym, []);
+        mMap.get(ym).push(item);
+      }
+
+      const sortedYears = Array.from(yearsMap.keys()).sort((a, b) => b.localeCompare(a));
+      const expandAll = Boolean(q) || state.personaTimelineFilter !== "all";
+      let firstMonthRendered = false;
+
+      container.innerHTML = sortedYears.map((year, yIdx) => {
+        const mMap = yearsMap.get(year);
+        const sortedMonths = Array.from(mMap.keys()).sort((a, b) => b.localeCompare(a));
+        const yearTotal = sortedMonths.reduce((acc, ym) => acc + mMap.get(ym).length, 0);
+        const yearOpen = expandAll || yIdx === 0;
+        return `
+          <details class="persona-year-group" ${yearOpen ? "open" : ""}>
+            <summary>
+              <span class="row" style="gap:6px;">${ic("calendar")} ${esc(year)}</span>
+              <span class="pill">${yearTotal} kayıt</span>
+            </summary>
+            ${sortedMonths.map((ym) => {
+              const items = mMap.get(ym);
+              const mNum = parseInt(ym.slice(5, 7), 10);
+              const mLabel = (mNum >= 1 && mNum <= 12) ? `${TR_MONTH_NAMES[mNum - 1]} ${year}` : "Diğer";
+              const monthOpen = expandAll || !firstMonthRendered;
+              firstMonthRendered = true;
+              return `
+                <details class="persona-month-group" ${monthOpen ? "open" : ""}>
+                  <summary>
+                    <span>${esc(mLabel)}</span>
+                    <span class="pill">${items.length}</span>
+                  </summary>
+                  <div class="persona-month-body">
+                    ${items.map((item) => `
+                      <div class="timeline-item kind-${esc(item.kind)}">
+                        <div class="row-between">
+                          <div class="row" style="gap:6px;">
+                            <span class="pill accent">${kindLabels[item.kind] || item.kind}</span>
+                            ${item.kind === "todo" ? `<span class="pill ${item.status === "OPEN" ? "warn" : "ok"}">${item.status === "OPEN" ? "Açık" : "Kapatıldı"}</span>` : ""}
+                            ${item.kind === "todo" && item.priority ? prioPillHtml(item.priority) : ""}
+                            ${item.kind === "todo" && item.due_date ? `<span class="pill ${isOverdue(item.due_date, item.status) ? "danger" : ""}">${ic("calendar")} ${esc(item.due_date)}</span>` : ""}
+                            <span class="small dim">${fmtDate(item.created_at)}</span>
+                            ${item.meeting_id && item.meeting_title
+                              ? `<a class="meeting-link" data-jump-meeting="${item.meeting_id}" title="Toplantı detayına git">· ${esc(item.meeting_title)} →</a>`
+                              : ""}
+                          </div>
+                          ${item.kind === "manual_note" || item.kind === "note" ? `<button class="icon-del" data-del-pnote="${item.id}" title="Notu sil">${ic("trash")}</button>` : ""}
+                        </div>
+                        <div class="mt-8">
+                          ${item.kind === "daily"
+                            ? `<div class="small">
+                                 ${item.completed_work ? `<div><strong>Tamamlanan:</strong> ${esc(item.completed_work)}</div>` : ""}
+                                 ${item.new_or_ongoing_work ? `<div><strong>Devam Eden:</strong> ${esc(item.new_or_ongoing_work)}</div>` : ""}
+                                 ${item.planned_work ? `<div><strong>Planlanan:</strong> ${esc(item.planned_work)}</div>` : ""}
+                                 ${item.blockers ? `<div style="color:var(--danger);"><strong>Bloker:</strong> ${esc(item.blockers)}</div>` : ""}
+                               </div>`
+                            : `<div>${esc(item.text || "")}</div>${item.context ? `<div class="small muted">${esc(item.context)}</div>` : ""}`}
+                        </div>
+                      </div>`).join("")}
+                  </div>
+                </details>`;
+            }).join("")}
+          </details>`;
+      }).join("");
+
+      container.querySelectorAll("[data-jump-meeting]").forEach((el) => {
+        el.onclick = () => jumpToMeeting(+el.dataset.jumpMeeting);
+      });
+      container.querySelectorAll("[data-del-pnote]").forEach((b) => {
+        b.onclick = async () => {
+          await api(`/api/persona-notes/${b.dataset.delPnote}`, { method: "DELETE" });
+          loadPersonaDetail(pid);
+          loadPersonas();
+        };
+      });
+    };
+
+    renderPersonaTimeline();
 
     $("btnEditPersonaToggle").onclick = () => $("personaEditForm").classList.toggle("hidden");
     $("btnCancelPersonaEdit").onclick = () => $("personaEditForm").classList.add("hidden");
@@ -1513,19 +1808,26 @@
       loadPersonas();
     };
 
-    panel.querySelectorAll("[data-tl-filter]").forEach((el) => {
-      el.onclick = () => { state.personaTimelineFilter = el.dataset.tlFilter; loadPersonaDetail(pid); };
+    panel.querySelectorAll("[data-p-close-todo]").forEach((b) => {
+      b.onclick = async () => {
+        await api(`/api/todos/${b.dataset.pCloseTodo}`, { method: "PATCH", body: { status: "CLOSED" } });
+        toast("Aksiyon kapatıldı", "ok");
+        loadPersonaDetail(pid);
+        loadPersonas();
+        loadTodos();
+      };
     });
     panel.querySelectorAll("[data-jump-meeting]").forEach((el) => {
       el.onclick = () => jumpToMeeting(+el.dataset.jumpMeeting);
     });
-    panel.querySelectorAll("[data-del-pnote]").forEach((b) => {
-      b.onclick = async () => {
-        await api(`/api/persona-notes/${b.dataset.delPnote}`, { method: "DELETE" });
-        loadPersonaDetail(pid);
-        loadPersonas();
+    panel.querySelectorAll("[data-tl-filter]").forEach((el) => {
+      el.onclick = () => {
+        state.personaTimelineFilter = el.dataset.tlFilter;
+        panel.querySelectorAll("[data-tl-filter]").forEach((c) => c.classList.toggle("active", c === el));
+        renderPersonaTimeline();
       };
     });
+    $("personaTlSearch").oninput = renderPersonaTimeline;
   }
 
   function openLlmModal(item) {
@@ -1715,10 +2017,30 @@
       const hidden = $("audioControlsWrap").classList.toggle("hidden");
       $("btnToggleAudioDevices").setAttribute("aria-expanded", String(!hidden));
     };
+    const updateAgendaIndicator = () => {
+      const hasVal = Boolean(($("preMeetingTitle")?.value || "").trim() || ($("preMeetingAgenda")?.value || "").trim());
+      if ($("agendaToggleLabel")) $("agendaToggleLabel").textContent = hasVal ? "Gündem / Başlık •" : "Gündem / Başlık";
+    };
+    const clearAgendaInputs = () => {
+      if ($("preMeetingTitle")) $("preMeetingTitle").value = "";
+      if ($("preMeetingAgenda")) $("preMeetingAgenda").value = "";
+      updateAgendaIndicator();
+    };
+    if ($("preMeetingTitle")) $("preMeetingTitle").oninput = updateAgendaIndicator;
+    if ($("preMeetingAgenda")) $("preMeetingAgenda").oninput = updateAgendaIndicator;
     $("btnToggleAgenda").onclick = () => {
       const hidden = $("agendaDrawer").classList.toggle("hidden");
       $("btnToggleAgenda").setAttribute("aria-expanded", String(!hidden));
     };
+    $("meetingTypeToggle")?.querySelectorAll("button").forEach((b) => {
+      b.onclick = () => {
+        if (state.sessionState === "recording") return;
+        state.meetingType = b.dataset.mtype === "DAILY" ? "DAILY" : "GENERAL";
+        $("meetingTypeToggle").querySelectorAll("button").forEach((x) => {
+          x.classList.toggle("active", x.dataset.mtype === state.meetingType);
+        });
+      };
+    });
     $("btnDismissMuteAlert").onclick = () => {
       state.muteAlertDismissed = true;
       $("micMuteAlert").classList.add("hidden");
@@ -1750,10 +2072,12 @@
       fd.append("pre_title", ($("preMeetingTitle")?.value || "").trim());
       fd.append("agenda", ($("preMeetingAgenda")?.value || "").trim());
       fd.append("expected_speakers", $("audioUploadSpeakers")?.value || "");
+      fd.append("meeting_type", state.meetingType || "GENERAL");
       try {
         const st = await api("/api/meetings/analyze-audio", { method: "POST", body: fd });
         audioInp.value = "";
         updateAudioLabel();
+        clearAgendaInputs();
         applyStatus(st);
         toast("Ses dosyası bellekte işleniyor...", "info");
       } catch (e) { toast(e.message, "err"); }
@@ -1768,18 +2092,27 @@
       } catch (e) { toast(e.message, "err"); }
     };
 
-    // Katılımcı ekleme
+    // Katılımcı ekleme (otomatik tamamlamalı arama + Enter / Ekle)
+    const addParticipantFromInput = () => {
+      const inp = $("addParticipantInput");
+      const name = (inp.value || "").trim();
+      if (!name) return;
+      if (!state.extraParticipants.includes(name)) state.extraParticipants.push(name);
+      state.selectedParticipants.add(name);
+      inp.value = "";
+      renderParticipantsPicker();
+    };
     $("addParticipantInput").onkeydown = (e) => {
-      if (e.key === "Enter") {
-        const name = e.target.value.trim();
-        if (name) {
-          if (!state.extraParticipants.includes(name)) state.extraParticipants.push(name);
-          state.selectedParticipants.add(name);
-          renderParticipantsPicker();
-        }
-        e.target.value = "";
+      if (e.key === "Enter") { e.preventDefault(); addParticipantFromInput(); }
+    };
+    $("addParticipantInput").onchange = () => {
+      // Datalist'ten kayıtlı bir kişi seçildiğinde tek tıkla otomatik ekle
+      const val = ($("addParticipantInput").value || "").trim();
+      if (val && allParticipantCandidates().some((n) => n.toLowerCase() === val.toLowerCase())) {
+        addParticipantFromInput();
       }
     };
+    $("btnAddParticipant").onclick = addParticipantFromInput;
 
     // Kayıt kontrol
     $("btnStartRec").onclick = async () => {
@@ -1798,6 +2131,7 @@
             agenda: ($("preMeetingAgenda")?.value || "").trim(),
           },
         });
+        clearAgendaInputs();
         applyStatus(st);
         toast("Kayıt başladı", "ok");
       } catch (e) { toast(e.message, "err"); }
@@ -1852,6 +2186,7 @@
           },
         });
         $("pasteTranscriptInput").value = "";
+        clearAgendaInputs();
         applyStatus(st);
       } catch (e) { toast(e.message, "err"); }
     };
@@ -1886,10 +2221,29 @@
         e.target.value = "";
       }
     };
+    $("btnAddDailyRow").onclick = () => { (state.report.daily_logs = state.report.daily_logs || []).push({ person_name: "", completed_work: "", new_or_ongoing_work: "", planned_work: "", blockers: "" }); renderReviewDailyLogs(); };
     $("btnAddDecision").onclick = () => { (state.report.decisions = state.report.decisions || []).push({ decision_text: "", related_person: "" }); renderReviewDecisions(); };
+    $("btnAddOpenIssue").onclick = () => { (state.report.open_issues = state.report.open_issues || []).push({ issue_text: "", owner_or_waiting_on: "" }); renderReviewOpenIssues(); };
     $("btnAddReference").onclick = () => { (state.report.references = state.report.references || []).push(""); renderReviewReferences(); };
     $("btnAddTodo").onclick = () => { (state.report.todos = state.report.todos || []).push({ title: "", context: "", owner_name: "", priority: "Orta", due_date: "" }); renderReviewTodos(); };
-    $("btnAddPersonaNote").onclick = () => { (state.report.persona_notes = state.report.persona_notes || []).push({ person_name: "", note_text: "" }); renderReviewPersonaNotes(); };
+
+    $("reviewTypeToggle")?.querySelectorAll("button").forEach((b) => {
+      b.onclick = () => {
+        if (!state.report) return;
+        const nextType = b.dataset.rtype === "DAILY" ? "DAILY" : "GENERAL";
+        $("reviewTypeToggle").querySelectorAll("button").forEach((x) => x.classList.toggle("active", x === b));
+        const changed = nextType !== (state.report.meeting_type || "GENERAL");
+        $("btnReviewReanalyzeType")?.classList.toggle("hidden", !changed);
+        state.pendingReviewType = nextType;
+      };
+    });
+    $("btnReviewReanalyzeType").onclick = async () => {
+      try {
+        state.reportLoadedForUuid = null;
+        applyStatus(await api("/api/recording/analyze", { method: "POST", body: { meeting_type: state.pendingReviewType || "GENERAL" } }));
+        toast("Seçilen şablonla yeniden analiz başlatıldı", "info");
+      } catch (e) { toast(e.message, "err"); }
+    };
 
     $("btnRetryAnalyze").onclick = async () => {
       try {
@@ -1988,6 +2342,7 @@
         openAdoModal(Array.from(state.selectedTodoIds), `${state.selectedTodoIds.size} seçili aksiyon`);
       } else {
         const filteredIds = (state.todos || []).map((t) => t.id);
+        if (!filteredIds.length) return toast("Bu filtrede dışa aktarılacak aksiyon yok.", "err");
         openAdoModal(filteredIds, `${filteredIds.length} filtrelenmiş aksiyon`);
       }
     };
@@ -2025,6 +2380,7 @@
       state.selectedTag = "";
       if ($("todoOwnerFilter")) $("todoOwnerFilter").value = "";
       if ($("todoAdoFilter")) $("todoAdoFilter").value = "";
+      if ($("todoPriorityFilter")) $("todoPriorityFilter").value = "";
       runUnifiedSearch();
     };
     $("memoryShowArchived").onchange = loadMemory;
@@ -2073,6 +2429,13 @@
 
     // Personalar
     $("personaSearchInput").oninput = renderPersonasList;
+    $("personaSortToggle")?.querySelectorAll("button").forEach((b) => {
+      b.onclick = () => {
+        state.personaSort = b.dataset.psort;
+        $("personaSortToggle").querySelectorAll("button").forEach((x) => x.classList.toggle("active", x === b));
+        renderPersonasList();
+      };
+    });
     $("btnToggleNewPersona").onclick = () => $("newPersonaForm").classList.toggle("hidden");
     $("btnCancelNewPersona").onclick = () => $("newPersonaForm").classList.add("hidden");
     $("btnCreatePersona").onclick = async () => {
@@ -2184,6 +2547,7 @@
           whisper_model: $("cfgWhisperModel").value,
           language: $("cfgAudioLang").value,
           chunk_seconds: parseInt($("cfgChunkSec").value || "45", 10),
+          default_capture_mode: $("cfgDefaultCaptureMode")?.value || "teams_rtt",
           save_transcript: $("cfgSaveTranscript").checked,
           enable_diarization: $("cfgEnableDiarization").checked,
         },

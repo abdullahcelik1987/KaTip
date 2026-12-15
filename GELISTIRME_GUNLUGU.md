@@ -125,10 +125,67 @@ Bu dosya, projenin geliştirme sürecinde alınan mimari kararları, tamamlanan 
   - `app/config.py` & `app/main.py`: Birden fazla LLM konfigürasyonu (`llm_configs` + `active_llm_id`) saklama, tek tıkla `Aktif Yap`, her konfigürasyon için ayrı `Test Et` (`config_id` ile kayıtlı maskeli anahtarı kullanarak), `Kaydet`, `Aktif Olarak Kaydet` ve `Sil` desteği eklendi.
 
 ### 6. Disk Temizliği & Doğrulama
-- `models/small` (464 MB) silindi; yalnızca en yüksek Türkçe doğruluğu veren `large-v3-turbo` bırakıldı (toplam proje boyutu: **2,04 GB**).
+- `models/small` (464 MB) silindi; yalnızca en yüksek Türkçe doğruluğu veren `large-v3-turbo` bırakıldı (toplam proje boyutu: **2,05 GB**).
 - Tüm **37/37** pytest testi geçti.
 
 ---
 
+## 2026-12-10 — KâTip Markalaşma, Hibrit 1C Arayüzü, Masaüstü Deneyimi & GitHub Yayınlama
+
+### 1. Marka Kimliği & Birleşik Tasarım Dili
+- Uygulama adı **KâTip** (`K` ve `T` harfleri `#43b029` vurgulu) olarak belirlendi; özel yeşil SVG ikon (`app/static/favicon.svg`) ve Windows ikonu (`katip.ico` / `app/static/katip.ico`) üretildi.
+- Tüm buton, sekme ve aktif seçimler **beyaz yüzey (Koyu Modda kart zemini) üzerine `#43b029` yeşil yazı, yeşil kenarlık ve yumuşak gölge** stiline geçirildi; checkbox'lardaki katı yeşil dolgu kaldırılıp yeşil çerçeveli/tikli sade stile alındı.
+- **Toplantı Ana Sayfası (Hibrit 1C — Tek Parça Birleşik Stüdyo):** Üstte 3 yatay kayıt kaynağı kartı, merkezde tek parça stüdyo + entegre **Canlı Akış / Hazır Metin / Ses Dosyası** alt paneli ve açılır `Cihaz Seç` + `Gündem / Başlık` çekmeceleri kuruldu.
+- **Hafıza, Personalar ve Ayarlar** sayfaları aynı iki bölgeli kart hiyerarşisi ve tek renk `#43b029` vurgu diliyle hizalandı; Ayarlar akordeonları varsayılan kapalı açılır ve LLM konfigürasyonları pop-up modal (`#llmConfigModal`) ile yönetilir.
+
+### 2. Günlük Kullanım, Aksiyon Yönetimi & Güvenlik
+- **E-posta / Teams Tutanak Kopyalama & Dışa Aktarma:** `app/llm_client.py` (`summary_html`, `summary_markdown`) ve `app/main.py` (`/api/meetings/format-minutes`) ile Outlook/Teams uyumlu zengin HTML kopyalama ve `.md` / `.html` indirme eklendi.
+- **Kaydı Duraklat / Devam Et & Gündem / Başlık:** `POST /api/recording/pause`, `POST /api/recording/resume` ile zamanlayıcı dondurma/devam ettirme; kayıt, metin ve ses dosyası analizine ön başlık + gündem desteği eklendi.
+- **Ses Dosyası Analizi (Zero-Retention):** `POST /api/meetings/analyze-audio` ile `.wav/.mp3/.m4a/.ogg/.flac` dosyaları PyAV ile yalnızca RAM'de 16 kHz mono çözülüp Whisper + `sherpa-onnx` + LLM ile analiz edilir.
+- **Aksiyonlar Sadeleştirme & Öncelik/Termin:** `todos` tablosuna `priority` (`Yüksek/Orta/Düşük`) ve `due_date` (`YYYY-MM-DD`) eklendi; ADO CSV'ye `Priority` (`1/2/3`) ve `Termin Tarihi` eklendi. Hem Toplantılar içi hem Tüm Aksiyonlar tek ortak **tek satır inline düzenlenebilir** bileşende birleştirildi; `#PBI ID`, `ADO için Kopyala` butonu ve Hafıza üst etiket çubuğu kaldırıldı (etiketler doğrudan ortak aramaya dahil edildi).
+- **Windows DPAPI & Otomatik Yedekleme:** `app/dpapi.py` ile `data/config.json` içindeki API anahtarları kullanıcıya özel Windows DPAPI ile şifrelenir; `app/db.py` açılışta günde 1 kez (son 5 yedek) `data/backups/` altına otomatik yedek alır, Ayarlar'dan manuel yedek alınabilir.
+- **Mikrofon Kapalı (Mute) Uyarısı:** Sesli kayıt modlarında 25 sn boyunca `%0` mikrofon algılanırsa kapatılabilir uyarı gösterilir.
+
+### 3. Masaüstü Deneyimi, Tek Tık Kurulum & GitHub
+- **Sistem Tepsisi + Uygulama Penceresi Modu:** `app/tray.py` & `app/launcher.py` ile `pythonw.exe` üzerinden konsolsuz sistem tepsisi, `Ctrl+Shift+B` global Bookmark kısayolu, Edge/Chrome `--app` pencere modu ve tepsiden `Çıkış` yapıldığında WebSocket üzerinden pencerenin otomatik kapanması eklendi.
+- **Taşınabilir Başlatıcı & Kurulum:** Kök klasöre yeşil ikonlu **`KaTip.exe`** (`scripts/KaTipLauncher.cs`), klasör ikonu (`desktop.ini` + `katip.ico`), tek tık kurulum aracı (**`setup.bat`** + `scripts/setup_assets.py` + `requirements.txt`) ve `.gitignore` eklendi; proje `https://github.com/abdullahcelik1987/KaTip` adresine yayınlandı.
+
+---
+
+## 2026-12-14 — 1 Haftalık Kullanım Geri Bildirimi: Teams RTT Gerçek Zamanlı Canlı Akış
+
+### 1. Teams RTT Takılma / Donma Giderildi (`app/teams_capture.py`)
+- **RTT Konteyner Önbellekleme (Anchor Caching):** Her 0.5 sn'de tüm Teams penceresini tepeden tarayıp `max_nodes=2500` sınırına takılma sorunu çözüldü; RTT/Altyazı konteyneri ilk okumada önbelleğe alınıp yalnızca bu küçük alt ağaçtan **0.3 sn** aralıkla okunur (koparsa otomatik yeniden keşfeder, tam pencere tarama limiti `8000` yapıldı).
+- **Akıllı Cümle Birleştirme (`_texts_similar`):** Teams'in Türkçe konuşma sırasında anlık yaptığı kelime/imla düzeltmeleri ve hafif kısaltmalar artık satır atlamadan yerinde güncellenir; `Duraklat` modunda RTT biriktirme durur.
+
+### 2. WebSocket Gerçek Zamanlı Akış & 5–6 Satırlık UI (`app/session.py`, `app/main.py`, `app/static/`)
+- Canlı transkript 1.8 sn HTTP polling beklemek yerine yeni kelime geldiğinde mevcut `/ws/audio-levels` WebSocket üzerinden (~150–300 ms) anında arayüze itilir.
+- `.studio-live-box` kayıt sırasında `260px–340px` yüksekliğe genişleyerek aynı anda **6–7 satırı** temiz 5 px aralıkla gösterir; aktif son satırda canlı yeşil nokta (`●`) yanar ve kullanıcı yukarı kaydırdığında otomatik scroll kesilmez.
+- **`Teams + Whisper` Hibrit Canlı Önizleme:** Kayıt sırasında canlı akış kutusu artık anlık Teams RTT satırlarını (~0.3 sn) gösterir; kayıt durdurulduğunda final analiz yine arka planda üretilen yüksek kaliteli **Whisper + Teams konuşmacı zaman çizelgesi** ile yapılır.
+
+### 3. Gelişmiş Yapısal Raporlar (`Genel` & `Daily`), Açık Kalan Konular & Katılımcı Seçici
+- **Rapor Tipi (`Genel | Daily`):** Üst menüye yeni sekme eklemeden kayıt stüdyosu alt şeridine sade `Genel | Daily` seçici eklendi (canlı kayıt, hazır metin ve ses dosyası analizinde geçerli).
+- **Derinlemesine Konu Bazlı Özet (`app/llm_client.py`):** Sabit *"3-5 cümle"* kısıtı kaldırıldı; toplantının süresine orantılı **Genel Bakış + `### Konu Başlığı` alt başlıklarıyla detaylı özet** üretilir. Uzun toplantı ara özetleri (`CHUNK_PROMPT`) de konu detaylarını, açık konuları ve Daily kişi güncellemelerini koruyacak şekilde yenilendi.
+- **Yeni Bölümler & Sadeleştirme (`app/db.py`, `app/services.py`, `app/parquet_io.py`, `app/static/`):**
+  - **Açık Kalan Konular & Riskler (`open_issues_json`):** İnceleme raporu, Hafıza detayı, FTS arama ve E-posta/Teams tutanağına eklendi.
+  - **Agile Daily Kartları (`daily_logs.planned_work`):** Daily toplantılarında her konuşan ekip üyesi için **Tamamlanan · Devam Eden · Planlanan · varsa Bloker** kartları raporun en üstünde gösterilir.
+  - Rapordaki tekrarlı *Persona İş Notları* bölümü kaldırıldı (Personalar sekmesi karar/aksiyon/daily kayıtlarıyla beslenmeye devam eder).
+- **`Yalnızca Ses` Katılımcı Seçici:** Tüm personaları yığmak yerine arama/otomatik tamamlama kutusu + en fazla **5 sık görüşülen kişi** hızlı seçim chip'i ile sadeleştirildi.
+- **`README.md`:** Güncel KâTip özellikleri ve detaylı 3 kayıt modu karşılaştırma tablosu eklendi.
+
+### 4. Personalar Hiyerarşisi, Yedek Yönetimi & Kapsamlı QA / Güvenlik Sertleştirmesi
+- **Personalar Ekranı Yenilemesi (`app/services.py`, `app/static/`):**
+  - En üstte tek tıkla kapatılabilen **Açık Aksiyonlar** özet kutusu, güncellenmiş 5 filtre (`Tümü · Aksiyonlar · Kararlar · Daily · Manuel Notlar`), `open_issues` kişi eşleşmesi, kişi içi anlık arama, sol listede **`A–Z | Açık İşler`** sıralaması ve açılır-kapanır **`YIL > AY`** zaman tüneli hiyerarşisi eklendi.
+- **Kapsamlı QA Denetimi & Bug Çözümleri (`39 / 39 pytest PASSED`):**
+  - `app/parquet_io.py`: Parquet arşivleme/içe aktarmaya `open_issues_json` eklendi (veri kaybı giderildi).
+  - `app/static/app.js` & `index.html`: `Öncelik` filtresinin `Temizle` butonuna bağlanması, boş filtrede ADO CSV modal koruması, mükerrer `id="personaSortToggle"` hatasının giderilmesi, ölü `renderReviewPersonaNotes()` fonksiyonunun ve kullanılmayan `/api/daily`, `/api/tags` uç noktalarının temizlenmesi.
+  - `app/db.py` & `app/main.py`: Yedek **Sil** (`DELETE /api/backups/{filename}`) ve önce güvenlik yedeği alan **Geri Yükle** (`POST /api/backups/{filename}/restore`), aynı saniye yedek çakışma koruması, **Varsayılan Kayıt Kaynağı** ayarı, kayıt sonrası `Gündem / Başlık` otomatik sıfırlama + doluluk noktası (`•`), kayıt sırasında mod kartı kilidi, inceleme ekranında `Genel <-> Daily` şablon değiştirip yeniden analiz etme ve Hafıza'da kaydedilmiş toplantıyı inline **`Düzenle`** formu eklendi.
+- **Güvenlik & Dayanıklılık (`app/main.py`, `app/launcher.py`):**
+  - Ses dosyası yükleme **500 MB**, Parquet içe aktarma **100 MB** sınırlandı (`HTTP 413`); tüm yanıtlara `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer` güvenlik başlıkları eklendi.
+  - `app/launcher.py`: `RotatingFileHandler` (5 MB × 3) log döndürme ve açık KâTip penceresi varsa ikinci pencere açmak yerine mevcut pencereyi öne getirme (`EnumWindows`) eklendi.
+
+---
+
 ## Sonraki Oturumlar İçin Notlar
-- Kullanıcı uygulamayı aktif olarak test etmeye başladı; geri bildirimlere göre yeni iyileştirmeler bu günlüğe tarihli yeni başlıklar altında eklenecektir.
+- Gündemdeki olası büyük özellik: **Hafızaya Doğal Dilde Soru Sorma (Seçenek A — Akıllı DuckDB FTS + Yapısal Tablo RAG)** (`Hafıza` içinde 3. sekme olarak `Hafızaya Sor (AI)`).
+- Kullanıcı uygulamayı aktif olarak test etmeye devam ediyor; yeni geri bildirimler bu günlüğe tarihli başlıklar altında eklenecektir.
