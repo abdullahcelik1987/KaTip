@@ -294,3 +294,81 @@ def test_teams_rtt_hybrid_and_audio_diarization(monkeypatch):
         assert "[Mehmet Demir]: maliyet analizini hazırlayacağım" in st_remap["transcript"]
         assert st_remap["report"]["todos"][0]["owner_name"] == "Mehmet Demir"
         c.delete("/api/meetings/draft")
+
+
+def test_silence_filter_and_skip_stt_to_rtt(monkeypatch):
+    """Sessiz parçalar kuyruğa girmez; skip-stt kuyruktaki kalanları atlayıp Teams RTT ile tamamlar."""
+    from app import teams_capture, transcriber as tr
+    import threading
+
+    gate = threading.Event()
+    entered = threading.Event()
+    seen_word_ts = []
+
+    class FakeWatcher(teams_capture.TeamsCaptionWatcher):
+        def start(self, t0=None):
+            self._t0 = t0 or 0.0
+            self.window_title = "Uzun Toplantı | Microsoft Teams"
+            self.feed_pairs([
+                ("Ayşe Yılmaz", "İlk bölüm zaten Whisper ile çözüldü."),
+            ], 1.0)
+            self.feed_pairs([
+                ("Mehmet Demir", "İkinci bölüm RTT yedeğinden tamamlanmalı."),
+            ], 60.0)
+
+        def stop(self):
+            pass
+
+    def slow_transcribe(audio, **kw):
+        seen_word_ts.append(bool(kw.get("word_timestamps")))
+        entered.set()
+        gate.wait(timeout=3.0)
+        return [{"start": 0.5, "end": 1.5, "text": "ilk bölüm whisper metni"}]
+
+    monkeypatch.setattr(tr.transcriber, "load", lambda *a, **k: "fake")
+    monkeypatch.setattr(tr.transcriber, "_model_name", "fake")
+    monkeypatch.setattr(tr.transcriber, "transcribe", slow_transcribe)
+    monkeypatch.setattr(session_mod.session, "capture_factory", lambda *a, **k: session_mod.FakeCapture())
+    monkeypatch.setattr(session_mod.session, "teams_watcher_factory", lambda: FakeWatcher())
+    monkeypatch.setattr(
+        session_mod.session,
+        "analyzer",
+        lambda cfg, text, mtype, bm, when, **kw: {"suggested_title": "RTT Test", "summary": text},
+    )
+
+    with _client() as c:
+        c.put("/api/config", json={"audio": {"stt_workers": 1, "chunk_seconds": 60}})
+        c.post("/api/recording/start", json={"capture_mode": "teams_hybrid"})
+        cap = session_mod.session.capture
+
+        # 1. Tamamen sessiz mikrofon parçası kuyruğa girmemeli
+        cap.mic.feed(np.zeros(16000 * 2, dtype=np.float32))
+        session_mod.session._cut_chunks()
+        assert session_mod.session._pending == 0
+
+        # 2. İki sesli mikrofon parçası (t=0 ve t=60) kuyruğa atılır; ilki yavaşça işlenirken skip-stt çağrılır
+        tone = (0.1 * np.sin(np.linspace(0, 1500, 16000 * 2))).astype(np.float32)
+        session_mod.session._chunk_offset = 0.0
+        cap.mic.feed(tone)
+        session_mod.session._cut_chunks()
+        assert entered.wait(timeout=2.0)
+
+        session_mod.session._chunk_offset = 60.0
+        cap.mic.feed(tone)
+        session_mod.session._cut_chunks()
+        assert session_mod.session._pending == 2
+
+        st_stop = c.post("/api/recording/stop").json()
+        assert st_stop["can_skip_to_rtt"] is True
+        st_skip = c.post("/api/recording/skip-stt").json()
+        assert st_skip["can_skip_to_rtt"] is False
+        assert st_skip["pending_chunks"] == 1  # Kuyruktaki 2. parça anında atlandı
+
+        gate.set()
+        st_rev = _wait_state(c, "review")
+        assert seen_word_ts == [False]  # [Ben] kanalında word_timestamps kapalı
+        assert "ilk bölüm whisper metni" in st_rev["transcript"]
+        assert "İkinci bölüm RTT yedeğinden tamamlanmalı." in st_rev["transcript"]
+        assert "İlk bölüm zaten Whisper ile çözüldü." not in st_rev["transcript"]
+        assert any("Teams RTT" in w for w in st_rev["warnings"])
+        c.delete("/api/meetings/draft")

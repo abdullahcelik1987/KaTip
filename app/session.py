@@ -9,13 +9,14 @@ Zero-Retention (KVKK):
 """
 from __future__ import annotations
 
+import ctypes
 import gc
 import inspect
-import io
 import json
 import logging
 import os
 import queue
+import sys
 import threading
 import time
 import uuid
@@ -28,11 +29,88 @@ from . import config, diarizer, llm_client, services
 from .audio_capture import SPEAKER_ME, SPEAKER_OTHER, TARGET_RATE, DualCapture, FakeCapture
 from .db import db
 from .teams_capture import TeamsCaptionWatcher
-from .transcriber import transcriber
+from .transcriber import compute_threading, is_silent, transcriber
 
 log = logging.getLogger(__name__)
 
 CAPTURE_MODES = ("teams_rtt", "teams_hybrid", "audio_only")
+
+
+def _set_thread_below_normal() -> None:
+    """Windows'ta mevcut işçi thread'ini BELOW_NORMAL önceliğine çeker (Teams/UI takılmasın)."""
+    if sys.platform != "win32":
+        return
+    try:
+        from ctypes import wintypes
+
+        k32 = ctypes.windll.kernel32
+        k32.GetCurrentThread.restype = wintypes.HANDLE
+        k32.SetThreadPriority.argtypes = [wintypes.HANDLE, ctypes.c_int]
+        k32.SetThreadPriority.restype = wintypes.BOOL
+        k32.SetThreadPriority(k32.GetCurrentThread(), -1)  # THREAD_PRIORITY_BELOW_NORMAL
+    except Exception:
+        pass
+
+
+class _SystemCpuMonitor:
+    """Dış bağımlılık olmadan (psutil'siz) Windows GetSystemTimes ile anlık toplam CPU % ölçer."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._prev: tuple[int, int, int] | None = None
+        self._last_ts = 0.0
+        self._last_val: float | None = None
+
+    @staticmethod
+    def _read_times() -> tuple[int, int, int] | None:
+        if sys.platform != "win32":
+            return None
+        try:
+            from ctypes import wintypes
+
+            k32 = ctypes.windll.kernel32
+            k32.GetSystemTimes.argtypes = [
+                ctypes.POINTER(wintypes.FILETIME),
+                ctypes.POINTER(wintypes.FILETIME),
+                ctypes.POINTER(wintypes.FILETIME),
+            ]
+            k32.GetSystemTimes.restype = wintypes.BOOL
+            idle, kernel, user = wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME()
+            if not k32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user)):
+                return None
+
+            def _ft(ft: wintypes.FILETIME) -> int:
+                return (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+
+            return _ft(idle), _ft(kernel), _ft(user)
+        except Exception:
+            return None
+
+    def percent(self) -> float | None:
+        with self._lock:
+            now = time.monotonic()
+            if self._last_val is not None and (now - self._last_ts) < 0.8:
+                return self._last_val
+            cur = self._read_times()
+            if cur is None:
+                return None
+            if self._prev is None:
+                self._prev = cur
+                self._last_ts = now
+                return None
+            di = cur[0] - self._prev[0]
+            dk = cur[1] - self._prev[1]
+            du = cur[2] - self._prev[2]
+            total = dk + du
+            if total <= 0:
+                return self._last_val
+            self._prev = cur
+            self._last_ts = now
+            self._last_val = max(0.0, min(100.0, (1.0 - (di / total)) * 100.0))
+            return self._last_val
+
+
+_cpu_monitor = _SystemCpuMonitor()
 
 
 def fmt_ts(sec: float) -> str:
@@ -50,27 +128,6 @@ def segments_to_transcript(segments: list[dict[str, Any]]) -> str:
         prefix = f"[{fmt_ts(seg['start'])}] " if seg.get("start") is not None else ""
         lines.append(f"{prefix}[{speaker}]: {text}" if speaker else f"{prefix}{text}")
     return "\n".join(lines)
-
-
-def decode_audio_bytes_to_16k_mono(raw_bytes: bytes) -> np.ndarray:
-    """Zero-Retention: Ses dosyasını bellekte (RAM) 16 kHz mono float32 diziye çözer; diske yazmaz."""
-    import av
-
-    resampler = av.audio.resampler.AudioResampler(format="fltp", layout="mono", rate=TARGET_RATE)
-    chunks: list[np.ndarray] = []
-    with av.open(io.BytesIO(raw_bytes)) as container:
-        audio_streams = [s for s in container.streams if s.type == "audio"]
-        if not audio_streams:
-            raise ValueError("Dosyada geçerli bir ses akışı bulunamadı.")
-        stream = audio_streams[0]
-        for frame in container.decode(stream):
-            for rf in resampler.resample(frame):
-                chunks.append(rf.to_ndarray().reshape(-1).astype(np.float32))
-        for rf in resampler.resample(None):
-            chunks.append(rf.to_ndarray().reshape(-1).astype(np.float32))
-    if not chunks:
-        raise ValueError("Ses dosyasından okunabilir ses verisi çıkmadı.")
-    return np.concatenate(chunks)
 
 
 class DraftStore:
@@ -157,6 +214,13 @@ class RecordingSession:
         self._stop_evt = threading.Event()
         self._threads: list[threading.Thread] = []
         self._pending = 0
+        self._stop_pending_total = 0
+        self._skip_remaining_stt = False
+        self._worker_count = 1
+        self._adaptive_stt = True
+        self._active_workers = 0
+        self._worker_cond = threading.Condition()
+        self._last_draft_save = 0.0
         self._chunk_offset = 0.0
         self.source = "audio"
         self._token = uuid.uuid4().hex
@@ -268,11 +332,21 @@ class RecordingSession:
                 self.warnings = list(capture.warnings)
                 model_name = a.get("whisper_model") or None
                 cpu_threads = int(a.get("cpu_threads") or 0)
+                stt_workers = int(a.get("stt_workers") or 0)
+                worker_count, _ = compute_threading(cpu_threads, stt_workers)
+                self._worker_count = worker_count
+                self._adaptive_stt = (stt_workers == 0 and worker_count > 1)
+                _cpu_monitor.percent()  # ilk referans ölçümü
                 self._threads = [
-                    threading.Thread(target=self._worker, args=(model_name, cpu_threads, self._token, self._queue),
-                                     daemon=True, name="stt-worker"),
-                    threading.Thread(target=self._chunker, daemon=True, name="chunker"),
+                    threading.Thread(
+                        target=self._worker,
+                        args=(i, model_name, cpu_threads, stt_workers, self._token, self._queue),
+                        daemon=True,
+                        name=f"stt-worker-{i + 1}",
+                    )
+                    for i in range(worker_count)
                 ]
+                self._threads.append(threading.Thread(target=self._chunker, daemon=True, name="chunker"))
                 for t in self._threads:
                     t.start()
 
@@ -292,11 +366,13 @@ class RecordingSession:
             if audio.size and not discard:
                 if speaker == SPEAKER_OTHER and self.capture_mode == "audio_only" and self.enable_diarization:
                     # Offline sherpa-onnx diarization için yalnızca RAM'de int16 olarak biriktir (~115 MB/saat)
+                    # Zaman eksenini korumak için sessiz aralıklar da _loop_ram'e eklenir.
                     pcm16 = np.clip(audio * 32767.0, -32768, 32767).astype(np.int16)
                     self._loop_ram.append(pcm16)
-                with self._lock:
-                    self._pending += 1
-                self._queue.put(Chunk(speaker, offset, audio))
+                if not is_silent(audio):
+                    with self._lock:
+                        self._pending += 1
+                    self._queue.put(Chunk(speaker, offset, audio))
             del audio
 
     def pause(self) -> dict[str, Any]:
@@ -373,24 +449,70 @@ class RecordingSession:
                         except Exception as exc:
                             self.warnings.append(f"Yeniden bağlanma başarısız: {exc}")
 
-    def _worker(self, model_name: str | None, cpu_threads: int, token: str, q: "queue.Queue") -> None:
+    def _acquire_stt_slot(self, worker_idx: int, token: str) -> bool:
+        """Otomatik modda sistem CPU yüküne göre ikincil işçileri dinamik olarak frenler.
+
+        0 numaralı işçi her zaman hemen çalışır (en az 1 işçi garantisi).
+        Kayıt sırasında toplam CPU >= %80, bitişte (transcribing) >= %92 ise diğer işçiler bekler.
+        """
+        cond = self._worker_cond
+        with cond:
+            if not self._adaptive_stt or worker_idx == 0:
+                if token != self._token or self._skip_remaining_stt:
+                    return False
+                self._active_workers += 1
+                return True
+            while True:
+                if token != self._token or self._skip_remaining_stt:
+                    return False
+                cpu = _cpu_monitor.percent()
+                limit = 92.0 if self.state == "transcribing" else 80.0
+                if cpu is None or cpu < limit or self._active_workers == 0:
+                    self._active_workers += 1
+                    return True
+                cond.wait(timeout=0.5)
+
+    def _release_stt_slot(self) -> None:
+        with self._worker_cond:
+            self._active_workers = max(0, self._active_workers - 1)
+            self._worker_cond.notify_all()
+
+    def _worker(self, worker_idx: int, model_name: str | None, cpu_threads: int, stt_workers: int,
+                token: str, q: "queue.Queue") -> None:
+        _set_thread_below_normal()
         try:
-            transcriber.load(model_name, cpu_threads)
+            transcriber.load(model_name, cpu_threads, stt_workers)
         except Exception as exc:
             self.error = f"Whisper modeli yüklenemedi: {exc}"
             log.exception("model load")
         while True:
             chunk = q.get()
             if chunk is None:
+                q.task_done()
                 break
+            acquired = False
             try:
-                if token != self._token:
+                if token != self._token or self._skip_remaining_stt:
                     continue
                 if transcriber.model_name and chunk.audio is not None:
-                    segs = transcriber.transcribe(chunk.audio, language=self.language,
-                                                  initial_prompt=self.initial_prompt, beam_size=self.beam_size,
-                                                  word_timestamps=True)
+                    acquired = self._acquire_stt_slot(worker_idx, token)
+                    if not acquired:
+                        continue
+                    # [Ben] kanalında konuşmacı zaten sabit; kelime zaman damgasına gerek yok (~%25-35 CPU tasarrufu)
+                    need_words = (chunk.speaker != SPEAKER_ME) and (
+                        self.capture_mode == "teams_hybrid"
+                        or (self.capture_mode == "audio_only" and self.enable_diarization and len(self.participants) != 1)
+                    )
+                    segs = transcriber.transcribe(
+                        chunk.audio,
+                        language=self.language,
+                        initial_prompt=self.initial_prompt,
+                        beam_size=self.beam_size,
+                        word_timestamps=need_words,
+                    )
                     with self._lock:
+                        if token != self._token:
+                            continue
                         for s in segs:
                             words = [
                                 {"start": round(chunk.offset + w["start"], 2),
@@ -410,16 +532,21 @@ class RecordingSession:
                             else:
                                 self._loop_segments.append(entry)
                             self._audio_rev += 1
-                        self._save_draft()
+                        now_m = time.monotonic()
+                        if segs and (now_m - self._last_draft_save) >= 5.0:
+                            self._last_draft_save = now_m
+                            self._save_draft()
             except Exception as exc:
                 log.exception("transcribe")
                 self.warnings.append(f"Bir ses parçası çevrilemedi: {exc}")
             finally:
+                if acquired:
+                    self._release_stt_slot()
                 chunk.audio = None  # Zero-Retention: chunk belleğini hemen serbest bırak
                 del chunk
                 with self._lock:
                     if token == self._token:
-                        self._pending -= 1
+                        self._pending = max(0, self._pending - 1)
                 q.task_done()
 
     def bookmark(self, note: str = "") -> dict[str, Any]:
@@ -458,16 +585,53 @@ class RecordingSession:
         if self.capture:
             self._cut_chunks()
             self.capture.stop()
-            self._queue.put(None)
+            with self._lock:
+                self._stop_pending_total = self._pending
+                n_workers = max(1, self._worker_count)
+            for _ in range(n_workers):
+                self._queue.put(None)
+        with self._worker_cond:
+            self._worker_cond.notify_all()
         if self.teams_watcher:
             self.teams_watcher.stop()
         threading.Thread(target=self._finish, daemon=True, name="finisher").start()
         return self.status()
 
+    def skip_remaining_to_rtt(self) -> dict[str, Any]:
+        """Teams + Whisper modunda kuyruktaki bekleyen ses parçalarını atlayıp eksik kısmı Teams RTT ile tamamlar."""
+        with self._lock:
+            if self.state != "transcribing":
+                raise RuntimeError("Şu an işlenen bir ses kuyruğu yok.")
+            if self.capture_mode != "teams_hybrid" or self.teams_watcher is None:
+                raise RuntimeError("Bu seçenek yalnızca Teams + Whisper modunda kullanılabilir.")
+            if self._skip_remaining_stt:
+                return self.status()
+            self._skip_remaining_stt = True
+            self.progress = "Kalan ses parçaları atlanıyor, Teams RTT ile tamamlanıyor..."
+            dropped = 0
+            sentinels = 0
+            while True:
+                try:
+                    item = self._queue.get_nowait()
+                except queue.Empty:
+                    break
+                if item is None:
+                    sentinels += 1
+                else:
+                    item.audio = None  # Zero-Retention
+                    dropped += 1
+                self._queue.task_done()
+            for _ in range(sentinels):
+                self._queue.put(None)
+            self._pending = max(0, self._pending - dropped)
+        with self._worker_cond:
+            self._worker_cond.notify_all()
+        return self.status()
+
     def _finish(self) -> None:
         try:
             for t in self._threads:
-                if t.name == "stt-worker":
+                if t.name.startswith("stt-worker"):
                     t.join()
             self._threads = []
             self.capture = None
@@ -494,18 +658,19 @@ class RecordingSession:
             for s in self._mic_segments
         ]
 
-        # Loopback segmentleri (Karşı Taraf)
+        # Loopback segmentleri (Karşı Taraf) — paralel worker'lar farklı sırada bitirebileceği için önce sırala
+        loop_sorted = sorted(self._loop_segments, key=lambda s: s["start"])
         loop_clean: list[dict[str, Any]] = []
-        if self._loop_segments:
+        if loop_sorted:
             if self.capture_mode == "teams_hybrid" and self.teams_watcher is not None:
                 self.progress = "Teams konuşmacı zaman çizelgesi Whisper kelimeleriyle eşleştiriliyor"
                 loop_clean = diarizer.assign_speakers_from_timeline(
-                    self._loop_segments, self.teams_watcher.speaker_at, default_label=SPEAKER_OTHER
+                    loop_sorted, self.teams_watcher.speaker_at, default_label=SPEAKER_OTHER
                 )
             elif len(self.participants) == 1:
                 loop_clean = [
                     {"start": s["start"], "end": s["end"], "speaker": self.participants[0], "text": s["text"]}
-                    for s in self._loop_segments
+                    for s in loop_sorted
                 ]
             elif self.enable_diarization and self._loop_ram and diarizer.is_available():
                 self.progress = "sherpa-onnx ile konuşmacılar ayrıştırılıyor (RAM)"
@@ -521,19 +686,39 @@ class RecordingSession:
                     del full_f32
                 if diar_segs:
                     self.detected_speakers = sorted({d["speaker"] for d in diar_segs})
-                    loop_clean = diarizer.assign_speakers_to_segments(self._loop_segments, diar_segs)
+                    loop_clean = diarizer.assign_speakers_to_segments(loop_sorted, diar_segs)
                 else:
                     loop_clean = [
                         {"start": s["start"], "end": s["end"], "speaker": SPEAKER_OTHER, "text": s["text"]}
-                        for s in self._loop_segments
+                        for s in loop_sorted
                     ]
             else:
                 loop_clean = [
                     {"start": s["start"], "end": s["end"], "speaker": SPEAKER_OTHER, "text": s["text"]}
-                    for s in self._loop_segments
+                    for s in loop_sorted
                 ]
 
-        self.segments = sorted(mic_clean + loop_clean, key=lambda s: s["start"])
+        merged = mic_clean + loop_clean
+        if self.capture_mode == "teams_hybrid" and self._skip_remaining_stt and self.teams_watcher is not None:
+            covered = [(float(s["start"]), float(s.get("end") or s["start"])) for s in merged]
+            rtt_segs = self.teams_watcher.snapshot_segments()
+            added_rtt = 0
+            for rs in rtt_segs:
+                rs_start = float(rs.get("start") or 0.0)
+                rs_end = float(rs.get("end") or rs_start)
+                mid = 0.5 * (rs_start + rs_end)
+                if not any((cs - 2.0) <= mid <= (ce + 2.0) for cs, ce in covered):
+                    merged.append({
+                        "start": rs_start,
+                        "end": rs_end,
+                        "speaker": rs.get("speaker") or SPEAKER_OTHER,
+                        "text": rs.get("text") or "",
+                    })
+                    added_rtt += 1
+            if added_rtt or not merged:
+                self.warnings.append("Kuyruktaki kalan ses parçaları atlandı; eksik bölümler Teams RTT altyazısından tamamlandı.")
+
+        self.segments = sorted(merged, key=lambda s: s["start"])
         self._mic_segments.clear()
         self._loop_segments.clear()
 
@@ -639,86 +824,6 @@ class RecordingSession:
             self.state = "transcribing"
             self._save_draft()
         return self.analyze(background=True)
-
-    def analyze_audio_file(self, raw_bytes: bytes, filename: str = "kayit.wav",
-                           pre_title: str = "", agenda: str = "",
-                           expected_speakers: int | None = None,
-                           participants: list[str] | None = None,
-                           meeting_type: str = "GENERAL") -> dict[str, Any]:
-        """Zero-Retention: Yüklenen ses dosyasını yalnızca RAM'de çözüp Whisper + sherpa-onnx + LLM ile analiz eder."""
-        with self._lock:
-            if self.state != "idle":
-                raise RuntimeError("Aktif bir oturum var.")
-            if self.drafts.load():
-                raise RuntimeError("Kurtarılmayı bekleyen bir taslak var. Önce kurtarın veya silin.")
-            if not raw_bytes:
-                raise ValueError("Ses dosyası boş.")
-            cfg = config.load_config()
-            a = cfg["audio"]
-            self._reset_state()
-            self.source = "audio_file"
-            self.capture_mode = "audio_only"
-            self.meeting_type = "DAILY" if str(meeting_type).upper() == "DAILY" else "GENERAL"
-            self.meeting_uuid = str(uuid.uuid4())
-            self.started_at = datetime.now()
-            self.pre_title = (pre_title or "").strip()
-            self.agenda = (agenda or "").strip()
-            self.participants = [p.strip() for p in (participants or []) if p and str(p).strip()]
-            self.expected_speakers = int(expected_speakers) if expected_speakers and int(expected_speakers) > 0 else None
-            self.enable_diarization = bool(a.get("enable_diarization", True))
-            self.language = a.get("language") or "tr"
-            self.beam_size = int(a.get("beam_size") or 1)
-            self.state = "transcribing"
-            self.progress = f"Ses dosyası bellekte çözülüyor ({filename})..."
-            self._save_draft()
-
-        def _run_file(buf: bytes) -> None:
-            audio_f32: np.ndarray | None = None
-            try:
-                audio_f32 = decode_audio_bytes_to_16k_mono(buf)
-                del buf
-                self.stopped_elapsed = float(audio_f32.size) / float(TARGET_RATE)
-                cfg_now = config.load_config()
-                a_now = cfg_now["audio"]
-                self.progress = "Whisper modeli yükleniyor ve ses metne çevriliyor..."
-                transcriber.load(a_now.get("whisper_model") or None, int(a_now.get("cpu_threads") or 0))
-                terms = list(dict.fromkeys(
-                    self.participants
-                    + [p["full_name"] for p in services.personas_for_context(db)]
-                    + config.glossary_terms(cfg_now)
-                ))
-                prompt = ("Toplantı katılımcıları ve terimler: " + ", ".join(terms[:50]) + ".") if terms else None
-                raw_segs = transcriber.transcribe(
-                    audio_f32, language=self.language, initial_prompt=prompt,
-                    beam_size=self.beam_size, word_timestamps=True,
-                )
-                if self.enable_diarization and diarizer.is_available() and audio_f32.size > TARGET_RATE * 2:
-                    self.progress = "sherpa-onnx ile konuşmacılar ayrıştırılıyor (RAM)..."
-                    num_spk = self.expected_speakers or (len(self.participants) if len(self.participants) > 1 else None)
-                    try:
-                        diar_segs = diarizer.diarize_audio(audio_f32, num_speakers=num_spk)
-                    except Exception as exc:
-                        log.warning("Ses dosyası diarization hatası: %s", exc)
-                        diar_segs = []
-                    if diar_segs:
-                        self.detected_speakers = sorted({d["speaker"] for d in diar_segs})
-                        self.segments = diarizer.assign_speakers_to_segments(raw_segs, diar_segs)
-                    else:
-                        self.segments = [{"start": s["start"], "end": s["end"], "speaker": SPEAKER_OTHER, "text": s["text"]} for s in raw_segs]
-                else:
-                    self.segments = [{"start": s["start"], "end": s["end"], "speaker": SPEAKER_OTHER, "text": s["text"]} for s in raw_segs]
-            except Exception as exc:
-                log.exception("Ses dosyası analiz hatası")
-                self.error = f"Ses dosyası işlenemedi: {exc}"
-            finally:
-                audio_f32 = None
-                gc.collect()
-            self._save_draft()
-            self.analyze()
-
-        threading.Thread(target=_run_file, args=(raw_bytes,), daemon=True, name="audio-file-worker").start()
-        return self.status()
-
     # ------------------------------------------------------------------ draft recovery
     def pending_draft(self) -> dict[str, Any] | None:
         if self.state != "idle":
@@ -886,6 +991,14 @@ class RecordingSession:
             "detected_speakers": self.detected_speakers,
             "speaker_mapping": self.speaker_mapping,
             "pending_chunks": self._pending,
+            "pending_total": self._stop_pending_total,
+            "can_skip_to_rtt": bool(
+                self.state == "transcribing"
+                and self.capture_mode == "teams_hybrid"
+                and self.teams_watcher is not None
+                and not self._skip_remaining_stt
+                and self._pending > 0
+            ),
             "segment_count": seg_count,
             "live_tail": segments_to_transcript(segs[-6:]),
             "live_entries": live_entries,

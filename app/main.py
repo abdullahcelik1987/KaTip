@@ -38,7 +38,6 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(title="KâTip", version=__version__, lifespan=lifespan)
 
-MAX_AUDIO_UPLOAD_BYTES = 500 * 1024 * 1024     # 500 MB
 MAX_PARQUET_UPLOAD_BYTES = 100 * 1024 * 1024   # 100 MB
 
 
@@ -125,6 +124,11 @@ def recording_stop() -> dict[str, Any]:
     return session.stop()
 
 
+@app.post("/api/recording/skip-stt")
+def recording_skip_stt() -> dict[str, Any]:
+    return session.skip_remaining_to_rtt()
+
+
 @app.post("/api/recording/reconnect")
 def recording_reconnect() -> dict[str, Any]:
     return session.reconnect()
@@ -155,30 +159,6 @@ def analyze_text(body: dict = Body(...)) -> dict[str, Any]:
         body.get("created_at") or None,
         pre_title=body.get("pre_title") or "",
         agenda=body.get("agenda") or "",
-    )
-
-
-@app.post("/api/meetings/analyze-audio")
-async def analyze_audio(
-    file: UploadFile = File(...),
-    pre_title: str = Form(""),
-    agenda: str = Form(""),
-    expected_speakers: str = Form(""),
-    meeting_type: str = Form("GENERAL"),
-) -> dict[str, Any]:
-    raw = await file.read(MAX_AUDIO_UPLOAD_BYTES + 1)
-    if not raw:
-        bad_request("Yüklenen ses dosyası boş.")
-    if len(raw) > MAX_AUDIO_UPLOAD_BYTES:
-        bad_request("Ses dosyası en fazla 500 MB olabilir.", 413)
-    exp = int(expected_speakers) if expected_speakers.strip().isdigit() else None
-    return session.analyze_audio_file(
-        raw,
-        filename=file.filename or "kayit.wav",
-        pre_title=pre_title,
-        agenda=agenda,
-        expected_speakers=exp,
-        meeting_type=meeting_type,
     )
 
 

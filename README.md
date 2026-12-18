@@ -45,7 +45,7 @@ Windows 11 üzerinde **yönetici izni gerektirmeyen**, **%100 taşınabilir (por
 ## Taşınabilirlik & Güvenlik
 
 - Windows Registry ve `AppData` kullanılmaz; tüm uygulama, modeller ve veriler tek bir klasörde yaşar (~2,05 GB).
-- **Zero-Retention Audio (KVKK):** Ham ses kaydı (canlı kayıt veya yüklenen ses dosyası) asla diske yazılmaz; işlendikten sonra RAM'den kalıcı olarak silinir.
+- **Zero-Retention Audio (KVKK):** Ham ses kaydı asla diske yazılmaz; işlendikten sonra RAM'den kalıcı olarak silinir.
 - **API Anahtarı Şifreleme:** `data/config.json` içindeki LLM API anahtarları Windows **DPAPI** ile yalnızca mevcut Windows kullanıcısının çözebileceği şekilde şifrelenir.
 - **Otomatik Yedekleme:** DuckDB veritabanı açılışta günde 1 kez `data/backups/` altına otomatik yedeklenir (son 5 yedek saklanır).
 
@@ -58,3 +58,73 @@ Windows 11 üzerinde **yönetici izni gerektirmeyen**, **%100 taşınabilir (por
 - `models/` — Çevrimdışı `large-v3-turbo` Whisper ve `sherpa-onnx` konuşmacı ayrımı modelleri
 - `extensions/` — Çevrimdışı DuckDB Türkçe FTS eklentisi
 - `data/` — `assistant.duckdb`, `config.json`, `backups/`, `archives/` (`.parquet`), `exports/` (`.csv`)
+
+---
+
+## Bağımlılıklar & Sürümler
+
+### Çalışma Zamanı & Çevrimdışı Varlıklar
+
+| Bileşen | Sürüm / Kaynak | Amaç |
+| :--- | :--- | :--- |
+| **Python (Windows Embeddable amd64)** | `3.12.10` | Taşınabilir çalışma zamanı (`python/`) |
+| **Whisper STT Modeli** | `Systran/faster-whisper-large-v3-turbo` (`int8`) | Çevrimdışı Türkçe/İngilizce konuşma tanıma (`models/large-v3-turbo/`) |
+| **Konuşmacı Segmentasyonu** | `pyannote-segmentation-3.0.onnx` (`sherpa-onnx`) | `Yalnızca Ses` modunda konuşma aralığı tespiti (`models/diarization/`) |
+| **Konuşmacı Tanıma (Embedding)** | `wespeaker_resnet34.onnx` (`sherpa-onnx`) | `Yalnızca Ses` modunda konuşmacı kümeleme (`models/speaker/`) |
+| **DuckDB FTS Eklentisi** | `v2.0.1` (`windows_amd64/fts.duckdb_extension`) | Çevrimdışı Türkçe gövdelemeli tam metin arama (`extensions/`) |
+
+### Doğrudan Python Bağımlılıkları (Çekirdek)
+
+| Paket | Kurulu Sürüm | Amaç |
+| :--- | :--- | :--- |
+| `fastapi` | `0.165.1` | REST API ve WebSocket sunucusu |
+| `uvicorn` | `0.55.0` | ASGI sunucusu (`127.0.0.1`) |
+| `duckdb` | `2.0.1` | Yerel gömülü veritabanı, FTS ve Parquet okuma/yazma |
+| `faster-whisper` | `1.2.1` | CTranslate2 tabanlı çevrimdışı Whisper motoru |
+| `sherpa_onnx` | `2.0.4` | Çevrimdışı konuşmacı ayrımı (diarization) |
+| `PyAudioWPatch` | `0.2.12.9` | Windows WASAPI mikrofon & sistem sesi (loopback) yakalama |
+| `uiautomation` | `2.0.29` | Microsoft Teams RTT / Canlı Altyazı pencere okuyucu |
+| `openai` | `3.63.0` | OpenAI uyumlu LLM istemcisi (Ollama / Kurum İç Ağ / API) |
+| `numpy` | `2.5.5` | RAM içi ses sinyali işleme |
+| `python-multipart` | `0.0.34` | Parquet arşiv dosyası yükleme (`UploadFile`) |
+| `tzdata` | `2026.6` | Embeddable Python için `Europe/Istanbul` saat dilimi verisi |
+| `pytest` | `9.2.0` | Otomatik birim/entegrasyon testleri *(geliştirme)* |
+| `httpx` | `0.29.0` | FastAPI `TestClient` ve HTTP istemcisi *(geliştirme)* |
+
+### Tüm Kurulu Python Paketleri (Tam Liste)
+
+<details>
+<summary>Tüm 56 kurulu paketi göster (<code>pip list</code>)</summary>
+
+| Paket | Sürüm | Paket | Sürüm |
+| :--- | :--- | :--- | :--- |
+| `annotated-doc` | `0.0.7` | `openai` | `3.63.0` |
+| `annotated-types` | `0.8.0` | `opentelemetry-api` | `1.45.3` |
+| `anyio` | `4.16.0` | `packaging` | `26.4` |
+| `av` | `19.0.2` | `pip` | `26.3` |
+| `certifi` | `2026.11.20` | `pluggy` | `1.7.0` |
+| `click` | `8.5.1` | `protobuf` | `7.36.2` |
+| `colorama` | `0.4.6` | `PyAudioWPatch` | `0.2.12.9` |
+| `comtypes` | `1.5.0` | `pydantic` | `2.14.4` |
+| `ctranslate2` | `4.9.1` | `pydantic_core` | `2.50.5` |
+| `duckdb` | `2.0.1` | `Pygments` | `2.21.0` |
+| `fastapi` | `0.165.1` | `pytest` | `9.2.0` |
+| `faster-whisper` | `1.2.1` | `python-dotenv` | `1.2.4` |
+| `filelock` | `4.3.2` | `python-multipart` | `0.0.34` |
+| `flatbuffers` | `25.12.19` | `PyYAML` | `6.0.4` |
+| `fsspec` | `2026.9.0` | `sherpa_onnx` | `2.0.4` |
+| `h11` | `0.16.0` | `sherpa-onnx-core` | `2.0.4` |
+| `hf-xet` | `1.8.0` | `sniffio` | `1.3.1` |
+| `httpcore` | `1.0.9` | `starlette` | `1.10.0` |
+| `httpcore2` | `2.17.1` | `tokenizers` | `0.23.3` |
+| `httptools` | `0.9.0` | `tqdm` | `4.70.1` |
+| `httpx` | `0.29.0` | `truststore` | `0.10.5` |
+| `httpx2` | `2.17.1` | `typing_extensions` | `4.16.0` |
+| `huggingface_hub` | `2.5.0` | `typing-inspection` | `0.4.5` |
+| `idna` | `3.21` | `tzdata` | `2026.6` |
+| `iniconfig` | `2.3.1` | `uiautomation` | `2.0.29` |
+| `jiter` | `0.19.0` | `uvicorn` | `0.55.0` |
+| `numpy` | `2.5.5` | `watchfiles` | `1.3.0` |
+| `onnxruntime` | `1.32.0` | `websockets` | `17.4` |
+
+</details>

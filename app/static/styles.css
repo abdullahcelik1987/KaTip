@@ -848,22 +848,18 @@ input[type="checkbox"]:disabled {
   color: var(--text-muted);
 }
 
-.audio-dropzone {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 14px;
-  padding: 24px 18px;
-  border-radius: 12px;
-  border: 1.5px dashed var(--border-strong);
-  background: var(--bg-card);
-  cursor: pointer;
-  transition: border-color 0.16s var(--ease), background-color 0.16s var(--ease);
+.proc-progress {
+  margin-top: 12px;
+  height: 6px;
+  border-radius: 999px;
+  background: var(--border-subtle);
+  overflow: hidden;
 }
-.audio-dropzone:hover,
-.audio-dropzone.dragover {
-  border-color: var(--brand-green);
-  background: var(--accent-soft);
+.proc-progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--brand-green);
+  transition: width 0.25s var(--ease);
 }
 
 .prio-select {

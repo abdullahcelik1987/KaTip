@@ -283,9 +283,6 @@
                 <button type="button" data-feed="paste" id="btnFeedTabPaste">
                   <svg class="ic ic-sm"><use href="#ic-sparkles"/></svg> Hazır Metin
                 </button>
-                <button type="button" data-feed="audio" id="btnFeedTabAudio">
-                  <svg class="ic ic-sm"><use href="#ic-upload"/></svg> Ses Dosyası
-                </button>
               </div>
 
               <div class="studio-bookmark-bar" id="studioBookmarkBar">
@@ -328,42 +325,26 @@
               </div>
             </div>
 
-            <!-- Ses Dosyası Yükle İçeriği -->
-            <div class="hidden" id="audioUploadDetails">
-              <label class="audio-dropzone" id="audioDropzone">
-                <input type="file" id="audioUploadInput" accept=".wav,.mp3,.m4a,.ogg,.flac,.webm,.mp4,audio/*" class="hidden" />
-                <span class="live-empty-icon"><svg class="ic"><use href="#ic-upload"/></svg></span>
-                <div>
-                  <div class="live-empty-title" id="audioDropzoneLabel">Ses dosyasını buraya sürükleyin veya seçmek için tıklayın</div>
-                  <div class="small dim">.wav, .mp3, .m4a, .ogg, .flac desteklenir · Yalnızca RAM'de çözülür, diske kaydedilmez.</div>
-                </div>
-              </label>
-              <div class="row-between mt-12">
-                <select id="audioUploadSpeakers" style="width:190px; padding:6px 9px; font-size:12px;">
-                  <option value="">Kişi Sayısı: Otomatik</option>
-                  <option value="2">2 Kişi</option>
-                  <option value="3">3 Kişi</option>
-                  <option value="4">4 Kişi</option>
-                  <option value="5">5 Kişi</option>
-                  <option value="6">6+ Kişi</option>
-                </select>
-                <button class="btn btn-primary btn-sm" id="btnAnalyzeAudio">
-                  <svg class="ic ic-sm"><use href="#ic-sparkles"/></svg> Ses Dosyasını Analiz Et
-                </button>
-              </div>
-            </div>
           </div>
         </div>
       </div>
 
       <!-- İşleniyor Kartı (transcribing / analyzing) -->
       <div class="card hidden" id="processingCard">
-        <div class="row">
-          <span class="spinner"></span>
-          <div>
-            <strong id="processingTitle">İşleniyor...</strong>
-            <div class="small muted" id="processingSub">Lütfen bekleyin.</div>
+        <div class="row-between" style="gap:16px; flex-wrap:wrap;">
+          <div class="row">
+            <span class="spinner"></span>
+            <div>
+              <strong id="processingTitle">İşleniyor...</strong>
+              <div class="small muted" id="processingSub">Lütfen bekleyin.</div>
+            </div>
           </div>
+          <button type="button" class="btn btn-sm btn-primary hidden" id="btnSkipSttToRtt">
+            <svg class="ic ic-sm"><use href="#ic-sparkles"/></svg> Kalanı Teams RTT ile Hemen Bitir
+          </button>
+        </div>
+        <div class="proc-progress hidden" id="processingProgressWrap">
+          <div class="proc-progress-bar" id="processingProgressBar" style="width:0%;"></div>
         </div>
       </div>
 
@@ -830,6 +811,16 @@
             <label class="field">
               Benim Adım ([Ben] için, opsiyonel)
               <input type="text" id="cfgUserName" placeholder="Örn: Ahmet Çelik" />
+            </label>
+            <label class="field">
+              Paralel Whisper İşçisi (CPU)
+              <select id="cfgSttWorkers">
+                <option value="0">Otomatik (çekirdeğe göre)</option>
+                <option value="1">1 İşçi (düşük RAM)</option>
+                <option value="2">2 İşçi (dengeli)</option>
+                <option value="3">3 İşçi (hızlı)</option>
+                <option value="4">4 İşçi (yüksek CPU)</option>
+              </select>
             </label>
           </div>
           <div class="row mt-12">

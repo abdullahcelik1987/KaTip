@@ -259,6 +259,7 @@
     mSel.value = aud.whisper_model || "";
     $("cfgAudioLang").value = aud.language || "tr";
     $("cfgChunkSec").value = aud.chunk_seconds || 45;
+    if ($("cfgSttWorkers")) $("cfgSttWorkers").value = String(aud.stt_workers ?? 0);
     if ($("cfgDefaultCaptureMode")) $("cfgDefaultCaptureMode").value = aud.default_capture_mode || "teams_rtt";
     $("cfgSaveTranscript").checked = aud.save_transcript !== false;
     $("cfgEnableDiarization").checked = aud.enable_diarization !== false;
@@ -298,15 +299,14 @@
   }
 
   function setStudioFeedTab(tab) {
-    state.studioFeedTab = (tab === "paste" || tab === "audio") ? tab : "live";
+    state.studioFeedTab = tab === "paste" ? "paste" : "live";
     document.querySelectorAll("#studioFeedToggle button").forEach((b) => {
       b.classList.toggle("active", b.dataset.feed === state.studioFeedTab);
     });
     const isLiveTab = state.studioFeedTab === "live";
     $("liveSection").classList.toggle("hidden", !isLiveTab);
     $("studioBookmarkBar").classList.toggle("hidden", !isLiveTab);
-    $("pasteTranscriptDetails").classList.toggle("hidden", state.studioFeedTab !== "paste");
-    $("audioUploadDetails").classList.toggle("hidden", state.studioFeedTab !== "audio");
+    $("pasteTranscriptDetails").classList.toggle("hidden", isLiveTab);
   }
 
   function renderLiveEntries(entries, fallbackText, isActive = false) {
@@ -673,7 +673,6 @@
         $("pauseRecIcon").innerHTML = `<use href="#ic-${isPaused ? "play" : "pause"}"/>`;
       }
       $("btnFeedTabPaste").disabled = isRec;
-      $("btnFeedTabAudio").disabled = isRec;
       $("bookmarkNoteInput").disabled = !isRec;
       $("btnAddBookmark").disabled = !isRec;
       $("quickMicSelect").disabled = isRec;
@@ -711,10 +710,28 @@
     }
 
     if (isProc) {
-      $("processingTitle").textContent = st.state === "transcribing"
-        ? "Kalan ses parçaları metne çevriliyor..."
+      const isTrans = st.state === "transcribing";
+      const rem = Number(st.pending_chunks || 0);
+      const tot = Number(st.pending_total || 0);
+      $("processingTitle").textContent = isTrans
+        ? (tot > 0 ? `Kalan ses parçaları metne çevriliyor (${rem} / ${tot})` : "Kalan ses parçaları metne çevriliyor...")
         : "LLM yapısal analiz raporu hazırlıyor...";
-      $("processingSub").textContent = st.progress || "Lütfen pencereyi kapatmayın.";
+      const done = tot > 0 ? Math.max(0, tot - rem) : 0;
+      const pct = tot > 0 ? Math.min(100, Math.round((done / tot) * 100)) : 0;
+      $("processingSub").textContent = isTrans && tot > 0
+        ? `${st.progress || "Paralel Whisper işliyor"} · %${pct} tamamlandı (${done}/${tot}).`
+        : (st.progress || "Lütfen pencereyi kapatmayın.");
+      const pWrap = $("processingProgressWrap");
+      const pBar = $("processingProgressBar");
+      if (pWrap && pBar) {
+        pWrap.classList.toggle("hidden", !(isTrans && tot > 0));
+        pBar.style.width = `${pct}%`;
+      }
+      const skipBtn = $("btnSkipSttToRtt");
+      if (skipBtn) {
+        skipBtn.classList.toggle("hidden", !st.can_skip_to_rtt);
+        if (st.can_skip_to_rtt) skipBtn.disabled = false;
+      }
     }
 
     if (isReview) {
@@ -2045,43 +2062,19 @@
       state.muteAlertDismissed = true;
       $("micMuteAlert").classList.add("hidden");
     };
-
-    // Ses dosyası sürükle-bırak & yükleme
-    const dz = $("audioDropzone");
-    const audioInp = $("audioUploadInput");
-    const updateAudioLabel = () => {
-      const f = audioInp.files && audioInp.files[0];
-      $("audioDropzoneLabel").textContent = f ? `Seçili dosya: ${f.name} (${(f.size / (1024 * 1024)).toFixed(1)} MB)` : "Ses dosyasını buraya sürükleyin veya seçmek için tıklayın";
-    };
-    audioInp.onchange = updateAudioLabel;
-    dz.ondragover = (e) => { e.preventDefault(); dz.classList.add("dragover"); };
-    dz.ondragleave = () => dz.classList.remove("dragover");
-    dz.ondrop = (e) => {
-      e.preventDefault();
-      dz.classList.remove("dragover");
-      if (e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files.length) {
-        audioInp.files = e.dataTransfer.files;
-        updateAudioLabel();
-      }
-    };
-    $("btnAnalyzeAudio").onclick = async () => {
-      const f = audioInp.files && audioInp.files[0];
-      if (!f) return toast("Lütfen önce bir ses dosyası seçin.", "err");
-      const fd = new FormData();
-      fd.append("file", f);
-      fd.append("pre_title", ($("preMeetingTitle")?.value || "").trim());
-      fd.append("agenda", ($("preMeetingAgenda")?.value || "").trim());
-      fd.append("expected_speakers", $("audioUploadSpeakers")?.value || "");
-      fd.append("meeting_type", state.meetingType || "GENERAL");
-      try {
-        const st = await api("/api/meetings/analyze-audio", { method: "POST", body: fd });
-        audioInp.value = "";
-        updateAudioLabel();
-        clearAgendaInputs();
-        applyStatus(st);
-        toast("Ses dosyası bellekte işleniyor...", "info");
-      } catch (e) { toast(e.message, "err"); }
-    };
+    const skipSttBtn = $("btnSkipSttToRtt");
+    if (skipSttBtn) {
+      skipSttBtn.onclick = async () => {
+        skipSttBtn.disabled = true;
+        try {
+          applyStatus(await api("/api/recording/skip-stt", { method: "POST" }));
+          toast("Kalan parçalar atlanıyor; eksik kısım Teams RTT'den tamamlanacak.", "info");
+        } catch (e) {
+          skipSttBtn.disabled = false;
+          toast(e.message, "err");
+        }
+      };
+    }
 
     // Veritabanı anlık yedekleme
     $("btnBackupNow").onclick = async () => {
@@ -2547,6 +2540,7 @@
           whisper_model: $("cfgWhisperModel").value,
           language: $("cfgAudioLang").value,
           chunk_seconds: parseInt($("cfgChunkSec").value || "45", 10),
+          stt_workers: parseInt($("cfgSttWorkers")?.value || "0", 10),
           default_capture_mode: $("cfgDefaultCaptureMode")?.value || "teams_rtt",
           save_transcript: $("cfgSaveTranscript").checked,
           enable_diarization: $("cfgEnableDiarization").checked,

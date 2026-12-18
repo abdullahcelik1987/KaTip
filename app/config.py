@@ -66,7 +66,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
         "language": "tr",
         "chunk_seconds": 45,
         "beam_size": 1,
-        "cpu_threads": 0,                # 0 => otomatik
+        "cpu_threads": 0,                # 0 => otomatik (fiziksel çekirdeğe göre)
+        "stt_workers": 0,                # 0 => otomatik paralel Whisper işçisi (1-4)
         "save_transcript": True,
         "enable_diarization": True,      # Teams dışı toplantılarda sherpa-onnx offline diarization
         "default_capture_mode": "teams_rtt",
