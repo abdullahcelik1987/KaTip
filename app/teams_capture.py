@@ -82,8 +82,60 @@ def _walk(ctrl, max_depth: int = 38, max_nodes: int = 8000):
             stack.append((depth + 1, ch))
 
 
+# Yalnızca gerçek konteyner düğümleri RTT / Canlı Altyazı kapsamını başlatabilir (araç çubuğu butonları hariç)
+_CONTAINER_TYPES = (
+    "PaneControl",
+    "GroupControl",
+    "ListControl",
+    "DocumentControl",
+    "CustomControl",
+    "RegionControl",
+    "WindowControl",
+)
+
+# Ana Teams penceresindeki toplantı dışı görünüm önekleri (en düşük öncelikli)
+_NON_MEETING_PREFIXES = (
+    "sohbet |", "chat |", "takvim |", "calendar |", "etkinlik |", "activity |",
+    "ekipler |", "teams |", "aramalar |", "calls |", "dosyalar |", "files |",
+    "uygulamalar |", "apps |", "bildirim", "notification",
+)
+
+_CAPTION_CONTAINER_NAMES = (
+    "canlı alt yazı",
+    "canlı altyazı",
+    "açıklamalı canlı alt yazı",
+    "live caption",
+    "closed caption",
+    "gerçek zamanlı metin",
+    "real-time text",
+)
+
+
+def _is_caption_container(ctype: str, aid: str, name: str) -> bool:
+    """Düğümün gerçek bir Teams Canlı Altyazı veya RTT konteyneri olup olmadığını kontrol eder."""
+    if ctype not in _CONTAINER_TYPES:
+        return False
+    aid_low = (aid or "").lower()
+    name_low = (name or "").lower().strip()
+    if ("caption" in aid_low or "rtt" in aid_low) and not any(
+        k in aid_low for k in ("button", "toggle", "menu", "setting", "dismiss", "close-btn")
+    ):
+        return True
+    if name_low == "rtt":
+        return True
+    return any(k in name_low for k in _CAPTION_CONTAINER_NAMES)
+
+
+def _is_caption_text_aid(aid: str) -> bool:
+    """TextControl düğümünün doğrudan caption/rtt AutomationId taşıyıp taşımadığını kontrol eder."""
+    aid_low = (aid or "").lower()
+    return ("caption" in aid_low or "rtt" in aid_low) and not any(
+        k in aid_low for k in ("button", "toggle", "menu", "setting")
+    )
+
+
 def find_teams_meeting_windows() -> list[Any]:
-    """Açık Microsoft Teams toplantı/altyazı pencerelerini döndürür."""
+    """Açık Microsoft Teams pencerelerini toplantı önceliğine göre sıralı döndürür."""
     if auto is None:
         return []
     try:
@@ -91,7 +143,7 @@ def find_teams_meeting_windows() -> list[Any]:
         wins = root.GetChildren()
     except Exception:
         return []
-    meetings, others = [], []
+    meetings, unknown, main_app = [], [], []
     for w in wins:
         try:
             name = (w.Name or "").strip()
@@ -102,11 +154,13 @@ def find_teams_meeting_windows() -> list[Any]:
         if not ("teams" in pname or "teams" in cls.lower() or "microsoft teams" in name.lower()):
             continue
         low = name.lower()
-        if any(k in low for k in ("toplantı", "meeting", "arama", "call", "rtt", "altyaz", "caption")):
+        if any(low.startswith(p) for p in _NON_MEETING_PREFIXES):
+            main_app.append(w)
+        elif any(k in low for k in ("toplantı", "meeting", "arama", "call", "rtt", "altyaz", "caption")):
             meetings.append(w)
         else:
-            others.append(w)
-    return meetings + others
+            unknown.append(w)
+    return meetings + unknown + main_app
 
 
 def probe_teams_status() -> dict[str, Any]:
@@ -117,10 +171,9 @@ def probe_teams_status() -> dict[str, Any]:
         wins = find_teams_meeting_windows()
         if not wins:
             return {"available": False, "window": None, "captions_active": False, "error": None}
-        best_title = (wins[0].Name or "").strip()[:100]
-        for w in wins[:3]:
-            pairs, _ = read_caption_pairs_with_anchor(w)
-            if pairs:
+        for w in wins[:6]:
+            pairs, anchor = read_caption_pairs_with_anchor(w)
+            if pairs or anchor is not None:
                 return {
                     "available": True,
                     "window": (w.Name or "").strip()[:100],
@@ -130,7 +183,7 @@ def probe_teams_status() -> dict[str, Any]:
                 }
         return {
             "available": True,
-            "window": best_title,
+            "window": None,
             "captions_active": False,
             "sample_count": 0,
             "error": None,
@@ -177,28 +230,45 @@ def _extract_pairs_from_texts(texts: list[tuple[int, str, str]]) -> list[tuple[s
     return pairs
 
 
-def read_caption_pairs_with_anchor(root_ctrl, max_depth: int = 38, max_nodes: int = 8000) -> tuple[list[tuple[str, str]], Any]:
-    """Verilen pencere veya önbelleğe alınmış RTT konteynerinden (raw_speaker, text) çiftlerini okur.
-    Ayrıca daha hızlı sonraki okumalar için bulunan RTT/Altyazı konteyner düğümünü döndürür."""
+def read_caption_pairs_with_anchor(
+    root_ctrl,
+    max_depth: int = 38,
+    max_nodes: int = 8000,
+    *,
+    is_anchor: bool = False,
+) -> tuple[list[tuple[str, str]], Any]:
+    """Verilen pencere veya önbelleğe alınmış RTT/Altyazı konteynerinden (raw_speaker, text) çiftlerini okur.
+
+    Yalnızca gerçek Canlı Altyazı / RTT konteynerinin alt ağacındaki TextControl düğümlerini toplar;
+    Teams sohbet, takvim, katılımcı listesi veya yan panellerdeki metinleri kesinlikle almaz.
+    """
     texts: list[tuple[int, str, str]] = []
-    has_caption_ui = False
-    anchor_ctrl = None
+    has_caption_ui = bool(is_anchor)
+    anchor_ctrl = root_ctrl if is_anchor else None
+    caption_scope_depth: int | None = -1 if is_anchor else None
 
     for depth, ch in _walk(root_ctrl, max_depth=max_depth, max_nodes=max_nodes):
+        if not is_anchor and caption_scope_depth is not None and depth <= caption_scope_depth:
+            caption_scope_depth = None
         try:
             ctype = ch.ControlTypeName
             aid = (ch.AutomationId or "").lower()
             name = (ch.Name or "").strip()
         except Exception:
             continue
-        if "caption" in aid or "rtt" in aid or name == "RTT":
+        if not is_anchor and _is_caption_container(ctype, aid, name):
             has_caption_ui = True
-            if anchor_ctrl is None and ctype in ("PaneControl", "GroupControl", "ListControl", "DocumentControl", "CustomControl"):
+            if caption_scope_depth is None:
+                caption_scope_depth = depth
+            if anchor_ctrl is None:
                 anchor_ctrl = ch
         if ctype == "TextControl" and name and not _is_system_text(name):
-            texts.append((depth, aid, name))
+            in_scope = (caption_scope_depth is not None) or _is_caption_text_aid(aid)
+            if in_scope:
+                has_caption_ui = True
+                texts.append((depth, aid, name))
 
-    if not has_caption_ui and len(texts) < 2:
+    if not has_caption_ui:
         return [], None
 
     pairs = _extract_pairs_from_texts(texts)
@@ -375,7 +445,9 @@ class TeamsCaptionWatcher:
         # 1. Önce önbelleğe alınmış RTT/Altyazı konteynerinden hızlıca oku (<20 ms)
         if self._cached_anchor is not None:
             try:
-                pairs, _ = read_caption_pairs_with_anchor(self._cached_anchor, max_depth=24, max_nodes=1200)
+                pairs, _ = read_caption_pairs_with_anchor(
+                    self._cached_anchor, max_depth=24, max_nodes=1200, is_anchor=True
+                )
                 if pairs:
                     self._empty_anchor_polls = 0
                     self.feed_pairs(pairs, time.monotonic() - self._t0)
@@ -393,16 +465,16 @@ class TeamsCaptionWatcher:
         wins = find_teams_meeting_windows()
         if not wins:
             return
-        for w in wins[:3]:
+        for w in wins[:6]:
             pairs, anchor = read_caption_pairs_with_anchor(w, max_depth=38, max_nodes=8000)
-            if pairs:
+            if pairs or anchor is not None:
                 self.window_title = (w.Name or "").strip()[:100]
                 if anchor is not None:
                     self._cached_anchor = anchor
                     self._empty_anchor_polls = 0
-                self.feed_pairs(pairs, time.monotonic() - self._t0)
+                if pairs:
+                    self.feed_pairs(pairs, time.monotonic() - self._t0)
                 return
-        self.window_title = (wins[0].Name or "").strip()[:100]
 
     def _loop(self) -> None:
         if auto is None:

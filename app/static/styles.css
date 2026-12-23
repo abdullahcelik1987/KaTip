@@ -1524,6 +1524,37 @@ input[type="checkbox"]:disabled {
 .persona-month-body {
   padding: 8px 0 4px 6px;
 }
+.persona-day-group {
+  margin: 4px 0 6px 14px;
+  border-left: 1.5px solid var(--border);
+  padding-left: 8px;
+}
+.persona-day-group > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-weight: 600;
+  font-size: 12.5px;
+  color: var(--text);
+  cursor: pointer;
+  list-style: none;
+}
+.persona-day-group > summary::-webkit-details-marker { display: none; }
+.persona-day-group > summary:hover {
+  background: var(--bg-hover);
+}
+.persona-day-group .day-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--brand-green);
+  display: inline-block;
+}
+.persona-day-body {
+  padding: 6px 0 4px 4px;
+}
 
 .timeline-item {
   border-left: 2px solid var(--border-strong);

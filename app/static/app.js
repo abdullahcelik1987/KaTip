@@ -212,6 +212,40 @@
   function openModal(id) { $(id).classList.add("open"); }
   function closeModal(id) { $(id).classList.remove("open"); }
 
+  function confirmDialog({ title = "Onay", message = "", confirmText = "Onayla", cancelText = "İptal", danger = true } = {}) {
+    return new Promise((resolve) => {
+      const modal = $("confirmDialogModal");
+      const okBtn = $("confirmDialogOk");
+      const cancelBtn = $("confirmDialogCancel");
+      const iconWrap = $("confirmDialogIcon");
+      $("confirmDialogTitle").textContent = title;
+      $("confirmDialogMessage").textContent = message;
+      okBtn.textContent = confirmText;
+      cancelBtn.textContent = cancelText;
+      okBtn.className = `btn btn-sm ${danger ? "btn-danger" : "btn-primary"}`;
+      iconWrap.className = `section-icon ${danger ? "danger" : ""}`;
+      iconWrap.innerHTML = `<svg class="ic"><use href="#ic-${danger ? "alert" : "refresh"}"/></svg>`;
+
+      const done = (val) => {
+        modal.classList.remove("open");
+        okBtn.onclick = null;
+        cancelBtn.onclick = null;
+        modal.onclick = null;
+        document.removeEventListener("keydown", onKey);
+        resolve(val);
+      };
+      const onKey = (e) => {
+        if (e.key === "Escape") done(false);
+      };
+      okBtn.onclick = () => done(true);
+      cancelBtn.onclick = () => done(false);
+      modal.onclick = (e) => { if (e.target === modal) done(false); };
+      document.addEventListener("keydown", onKey);
+      modal.classList.add("open");
+      cancelBtn.focus();
+    });
+  }
+
   function applyTheme(theme) {
     const t = theme === "light" ? "light" : "dark";
     document.documentElement.dataset.theme = t;
@@ -392,7 +426,12 @@
       box.querySelectorAll("[data-restore-backup]").forEach((btn) => {
         btn.onclick = async () => {
           const fname = btn.dataset.restoreBackup;
-          if (!confirm(`"${fname}" yedeğinden geri yüklemek istiyor musunuz?\n(Mevcut veritabanının güvenlik yedeği önce otomatik alınır.)`)) return;
+          if (!(await confirmDialog({
+            title: "Yedekten Geri Yükle",
+            message: `"${fname}" yedeğinden geri yüklemek istiyor musunuz?\nMevcut veritabanının güvenlik yedeği önce otomatik alınır.`,
+            confirmText: "Geri Yükle",
+            danger: false,
+          }))) return;
           try {
             await api(`/api/backups/${encodeURIComponent(fname)}/restore`, { method: "POST" });
             toast("Veritabanı yedekten geri yüklendi", "ok");
@@ -403,7 +442,11 @@
       box.querySelectorAll("[data-del-backup]").forEach((btn) => {
         btn.onclick = async () => {
           const fname = btn.dataset.delBackup;
-          if (!confirm(`"${fname}" yedek dosyasını silmek istiyor musunuz?`)) return;
+          if (!(await confirmDialog({
+            title: "Yedeği Sil",
+            message: `"${fname}" yedek dosyasını kalıcı olarak silmek istiyor musunuz?`,
+            confirmText: "Sil",
+          }))) return;
           try {
             await api(`/api/backups/${encodeURIComponent(fname)}`, { method: "DELETE" });
             toast("Yedek silindi", "ok");
@@ -424,27 +467,25 @@
     </div>`;
 
   async function checkTeamsStatus() {
-    const pill = $("teamsStatusPill");
-    const txt = $("teamsStatusText");
-    if (!pill || !txt) return;
+    const pill = $("teamsStatusBox");
+    if (!pill) return;
+    const setBadge = (text, tone, tip) => {
+      pill.textContent = text;
+      pill.classList.remove("ok", "warn");
+      if (tone) pill.classList.add(tone);
+      pill.title = tip;
+    };
     try {
       const s = await api("/api/teams/status");
       if (s.available && s.captions_active) {
-        pill.textContent = "Teams RTT / Altyazı Aktif";
-        pill.className = "pill ok";
-        txt.textContent = s.window || "Teams toplantısı hazır";
+        setBadge("Teams Altyazı Aktif", "ok", s.window ? `Aktif pencere: ${s.window}` : "Teams Canlı Altyazı / RTT hazır");
       } else if (s.available) {
-        pill.textContent = "Teams Açık (Altyazı Bekleniyor)";
-        pill.className = "pill warn";
-        txt.textContent = `${s.window || "Teams"} — Toplantıda RTT veya Canlı Altyazı'yı açın`;
+        setBadge("Teams Altyazı Bekleniyor", "warn", "Toplantıda Canlı Altyazı / RTT açıldığında otomatik bağlanır");
       } else {
-        pill.textContent = "Teams Bulunamadı";
-        pill.className = "pill";
-        txt.textContent = "Teams toplantısı açık değilse 'Yalnızca Ses' modunu seçebilirsiniz";
+        setBadge("Teams Kapalı", "", "Teams toplantısı açık değilse 'Yalnızca Ses' modunu seçebilirsiniz");
       }
     } catch {
-      pill.textContent = "Kontrol Edilemedi";
-      pill.className = "pill";
+      setBadge("Teams Kontrol Edilemedi", "", "Teams durumu kontrol edilemedi");
     }
   }
 
@@ -1069,7 +1110,11 @@
     });
     box.querySelectorAll("[data-del-todo]").forEach((b) => {
       b.onclick = async () => {
-        if (!confirm("Bu aksiyonu silmek istiyor musunuz?")) return;
+        if (!(await confirmDialog({
+          title: "Aksiyonu Sil",
+          message: "Bu aksiyonu kalıcı olarak silmek istiyor musunuz?",
+          confirmText: "Sil",
+        }))) return;
         await api(`/api/todos/${b.dataset.delTodo}`, { method: "DELETE" });
         refreshTodosAndActiveMeeting();
       };
@@ -1453,7 +1498,11 @@
     };
     $("btnDetailExportPq").onclick = () => openParquetExportModal("meeting", String(mid));
     $("btnDetailDelete").onclick = async () => {
-      if (!confirm("Bu toplantıyı ve bağlı karar/aksiyon kayıtlarını kalıcı olarak silmek istiyor musunuz?")) return;
+      if (!(await confirmDialog({
+        title: "Toplantıyı Sil",
+        message: "Bu toplantıyı ve bağlı karar/aksiyon kayıtlarını kalıcı olarak silmek istiyor musunuz?",
+        confirmText: "Kalıcı Olarak Sil",
+      }))) return;
       await api(`/api/meetings/${mid}`, { method: "DELETE" });
       state.selectedMeetingId = null;
       panel.innerHTML = emptyStateHtml("folder", "Toplantı silindi", "Soldaki ağaçtan başka bir toplantı seçebilirsiniz.");
@@ -1691,26 +1740,33 @@
         return;
       }
 
-      // YIL > AY hiyerarşisinde grupla
+      // YIL > AY > GÜN 3 derinlikli hiyerarşide grupla
       const yearsMap = new Map();
       for (const item of filtered) {
         const dt = String(item.created_at || "");
         const year = /^\d{4}/.test(dt) ? dt.slice(0, 4) : "Diğer";
         const ym = /^\d{4}-\d{2}/.test(dt) ? dt.slice(0, 7) : `${year}-00`;
+        const ymd = /^\d{4}-\d{2}-\d{2}/.test(dt) ? dt.slice(0, 10) : `${ym}-00`;
         if (!yearsMap.has(year)) yearsMap.set(year, new Map());
         const mMap = yearsMap.get(year);
-        if (!mMap.has(ym)) mMap.set(ym, []);
-        mMap.get(ym).push(item);
+        if (!mMap.has(ym)) mMap.set(ym, new Map());
+        const dMap = mMap.get(ym);
+        if (!dMap.has(ymd)) dMap.set(ymd, []);
+        dMap.get(ymd).push(item);
       }
 
       const sortedYears = Array.from(yearsMap.keys()).sort((a, b) => b.localeCompare(a));
       const expandAll = Boolean(q) || state.personaTimelineFilter !== "all";
       let firstMonthRendered = false;
+      let firstDayRendered = false;
 
       container.innerHTML = sortedYears.map((year, yIdx) => {
         const mMap = yearsMap.get(year);
         const sortedMonths = Array.from(mMap.keys()).sort((a, b) => b.localeCompare(a));
-        const yearTotal = sortedMonths.reduce((acc, ym) => acc + mMap.get(ym).length, 0);
+        const yearTotal = sortedMonths.reduce(
+          (acc, ym) => acc + Array.from(mMap.get(ym).values()).reduce((s, arr) => s + arr.length, 0),
+          0,
+        );
         const yearOpen = expandAll || yIdx === 0;
         return `
           <details class="persona-year-group" ${yearOpen ? "open" : ""}>
@@ -1719,7 +1775,9 @@
               <span class="pill">${yearTotal} kayıt</span>
             </summary>
             ${sortedMonths.map((ym) => {
-              const items = mMap.get(ym);
+              const dMap = mMap.get(ym);
+              const sortedDays = Array.from(dMap.keys()).sort((a, b) => b.localeCompare(a));
+              const monthTotal = sortedDays.reduce((s, d) => s + dMap.get(d).length, 0);
               const mNum = parseInt(ym.slice(5, 7), 10);
               const mLabel = (mNum >= 1 && mNum <= 12) ? `${TR_MONTH_NAMES[mNum - 1]} ${year}` : "Diğer";
               const monthOpen = expandAll || !firstMonthRendered;
@@ -1728,36 +1786,52 @@
                 <details class="persona-month-group" ${monthOpen ? "open" : ""}>
                   <summary>
                     <span>${esc(mLabel)}</span>
-                    <span class="pill">${items.length}</span>
+                    <span class="pill">${monthTotal}</span>
                   </summary>
-                  <div class="persona-month-body">
-                    ${items.map((item) => `
-                      <div class="timeline-item kind-${esc(item.kind)}">
-                        <div class="row-between">
-                          <div class="row" style="gap:6px;">
-                            <span class="pill accent">${kindLabels[item.kind] || item.kind}</span>
-                            ${item.kind === "todo" ? `<span class="pill ${item.status === "OPEN" ? "warn" : "ok"}">${item.status === "OPEN" ? "Açık" : "Kapatıldı"}</span>` : ""}
-                            ${item.kind === "todo" && item.priority ? prioPillHtml(item.priority) : ""}
-                            ${item.kind === "todo" && item.due_date ? `<span class="pill ${isOverdue(item.due_date, item.status) ? "danger" : ""}">${ic("calendar")} ${esc(item.due_date)}</span>` : ""}
-                            <span class="small dim">${fmtDate(item.created_at)}</span>
-                            ${item.meeting_id && item.meeting_title
-                              ? `<a class="meeting-link" data-jump-meeting="${item.meeting_id}" title="Toplantı detayına git">· ${esc(item.meeting_title)} →</a>`
-                              : ""}
-                          </div>
-                          ${item.kind === "manual_note" || item.kind === "note" ? `<button class="icon-del" data-del-pnote="${item.id}" title="Notu sil">${ic("trash")}</button>` : ""}
+                  ${sortedDays.map((ymd) => {
+                    const items = dMap.get(ymd);
+                    const dNum = parseInt(ymd.slice(8, 10), 10);
+                    const dLabel = (mNum >= 1 && mNum <= 12 && dNum >= 1 && dNum <= 31)
+                      ? `${dNum} ${TR_MONTH_NAMES[mNum - 1]} ${year}`
+                      : "Tarihsiz";
+                    const dayOpen = expandAll || !firstDayRendered;
+                    firstDayRendered = true;
+                    return `
+                      <details class="persona-day-group" ${dayOpen ? "open" : ""}>
+                        <summary>
+                          <span class="row" style="gap:6px;"><span class="day-dot"></span>${esc(dLabel)}</span>
+                          <span class="pill">${items.length}</span>
+                        </summary>
+                        <div class="persona-day-body">
+                          ${items.map((item) => `
+                            <div class="timeline-item kind-${esc(item.kind)}">
+                              <div class="row-between">
+                                <div class="row" style="gap:6px;">
+                                  <span class="pill accent">${kindLabels[item.kind] || item.kind}</span>
+                                  ${item.kind === "todo" ? `<span class="pill ${item.status === "OPEN" ? "warn" : "ok"}">${item.status === "OPEN" ? "Açık" : "Kapatıldı"}</span>` : ""}
+                                  ${item.kind === "todo" && item.priority ? prioPillHtml(item.priority) : ""}
+                                  ${item.kind === "todo" && item.due_date ? `<span class="pill ${isOverdue(item.due_date, item.status) ? "danger" : ""}">${ic("calendar")} ${esc(item.due_date)}</span>` : ""}
+                                  <span class="small dim">${fmtDate(item.created_at)}</span>
+                                  ${item.meeting_id && item.meeting_title
+                                    ? `<a class="meeting-link" data-jump-meeting="${item.meeting_id}" title="Toplantı detayına git">· ${esc(item.meeting_title)} →</a>`
+                                    : ""}
+                                </div>
+                                ${item.kind === "manual_note" || item.kind === "note" ? `<button class="icon-del" data-del-pnote="${item.id}" title="Notu sil">${ic("trash")}</button>` : ""}
+                              </div>
+                              <div class="mt-8">
+                                ${item.kind === "daily"
+                                  ? `<div class="small">
+                                       ${item.completed_work ? `<div><strong>Tamamlanan:</strong> ${esc(item.completed_work)}</div>` : ""}
+                                       ${item.new_or_ongoing_work ? `<div><strong>Devam Eden:</strong> ${esc(item.new_or_ongoing_work)}</div>` : ""}
+                                       ${item.planned_work ? `<div><strong>Planlanan:</strong> ${esc(item.planned_work)}</div>` : ""}
+                                       ${item.blockers ? `<div style="color:var(--danger);"><strong>Bloker:</strong> ${esc(item.blockers)}</div>` : ""}
+                                     </div>`
+                                  : `<div>${esc(item.text || "")}</div>${item.context ? `<div class="small muted">${esc(item.context)}</div>` : ""}`}
+                              </div>
+                            </div>`).join("")}
                         </div>
-                        <div class="mt-8">
-                          ${item.kind === "daily"
-                            ? `<div class="small">
-                                 ${item.completed_work ? `<div><strong>Tamamlanan:</strong> ${esc(item.completed_work)}</div>` : ""}
-                                 ${item.new_or_ongoing_work ? `<div><strong>Devam Eden:</strong> ${esc(item.new_or_ongoing_work)}</div>` : ""}
-                                 ${item.planned_work ? `<div><strong>Planlanan:</strong> ${esc(item.planned_work)}</div>` : ""}
-                                 ${item.blockers ? `<div style="color:var(--danger);"><strong>Bloker:</strong> ${esc(item.blockers)}</div>` : ""}
-                               </div>`
-                            : `<div>${esc(item.text || "")}</div>${item.context ? `<div class="small muted">${esc(item.context)}</div>` : ""}`}
-                        </div>
-                      </div>`).join("")}
-                  </div>
+                      </details>`;
+                  }).join("")}
                 </details>`;
             }).join("")}
           </details>`;
@@ -1818,7 +1892,11 @@
     $("personaNewNoteInput").onkeydown = (e) => { if (e.key === "Enter") addNote(); };
 
     $("btnDeletePersona").onclick = async () => {
-      if (!confirm(`${p.full_name} kişi kartını ve notlarını silmek istiyor musunuz?`)) return;
+      if (!(await confirmDialog({
+        title: "Kişi Kartını Sil",
+        message: `"${p.full_name}" kişi kartını ve manuel notlarını silmek istiyor musunuz?`,
+        confirmText: "Sil",
+      }))) return;
       await api(`/api/personas/${pid}`, { method: "DELETE" });
       state.selectedPersonaId = null;
       panel.innerHTML = emptyStateHtml("users", "Kişi silindi", "Soldan başka bir kişi seçebilirsiniz.");
@@ -1931,7 +2009,11 @@
     });
     box.querySelectorAll("[data-llm-del]").forEach((b) => {
       b.onclick = async () => {
-        if (!confirm("Bu LLM konfigürasyonunu silmek istiyor musunuz?")) return;
+        if (!(await confirmDialog({
+          title: "LLM Konfigürasyonunu Sil",
+          message: "Bu LLM konfigürasyonunu silmek istiyor musunuz?",
+          confirmText: "Sil",
+        }))) return;
         try {
           await api(`/api/config/llm-configs/${encodeURIComponent(b.dataset.llmDel)}`, { method: "DELETE" });
           if (state.editingLlmId === b.dataset.llmDel) state.editingLlmId = null;
@@ -2021,7 +2103,6 @@
         setCaptureMode(b.dataset.mode);
       };
     });
-    $("btnCheckTeams").onclick = checkTeamsStatus;
 
     // Stüdyo Alt Paneli (Canlı Akış / Hazır Metin Yapıştır) & Ses Cihazı Aç/Kapa
     $("studioFeedToggle").querySelectorAll("button").forEach((b) => {
@@ -2194,7 +2275,11 @@
       catch (e) { toast(e.message, "err"); }
     };
     $("btnDiscardPendingDraft").onclick = async () => {
-      if (!confirm("Yarım kalan taslak kalıcı olarak silinsin mi?")) return;
+      if (!(await confirmDialog({
+        title: "Taslağı Sil",
+        message: "Yarım kalan toplantı taslağı kalıcı olarak silinsin mi?",
+        confirmText: "Sil",
+      }))) return;
       await api("/api/meetings/draft", { method: "DELETE" });
       pollStatus();
       toast("Taslak silindi", "ok");
@@ -2262,7 +2347,11 @@
     };
 
     $("btnDiscardReport").onclick = async () => {
-      if (!confirm("Bu inceleme raporu kaydedilmeden kalıcı olarak silinsin mi?")) return;
+      if (!(await confirmDialog({
+        title: "İnceleme Raporunu Sil",
+        message: "Bu inceleme raporu kaydedilmeden kalıcı olarak silinsin mi?",
+        confirmText: "Sil",
+      }))) return;
       await api("/api/meetings/draft", { method: "DELETE" });
       pollStatus();
       toast("Rapor silindi", "ok");
@@ -2603,6 +2692,11 @@
     await Promise.all([loadConfig(), loadDevices(), pollStatus()]);
     connectWs();
     state.pollTimer = setInterval(pollStatus, 1800);
+    setInterval(() => {
+      if (state.sessionState === "idle" && (state.captureMode === "teams_rtt" || state.captureMode === "teams_hybrid") && !document.hidden) {
+        checkTeamsStatus();
+      }
+    }, 5000);
   }
 
   document.addEventListener("DOMContentLoaded", boot);

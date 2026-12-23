@@ -161,13 +161,7 @@
 
             <!-- İnce Inline Durum & Ses Hapları -->
             <div class="studio-inline-pills">
-              <div class="inline-status-pill" id="teamsStatusBox">
-                <span class="pill" id="teamsStatusPill">Kontrol ediliyor...</span>
-                <span class="small muted inline-status-detail" id="teamsStatusText">Teams penceresi aranıyor</span>
-                <button class="btn btn-xs btn-ghost" id="btnCheckTeams" title="Teams penceresini kontrol et">
-                  <svg class="ic ic-sm"><use href="#ic-refresh"/></svg>
-                </button>
-              </div>
+              <span class="pill" id="teamsStatusBox" title="Teams Canlı Altyazı / RTT durumu">Teams kontrol ediliyor...</span>
 
               <div class="inline-audio-pills hidden" id="audioStatusPills">
                 <span class="inline-metric-pill" title="Mikrofon seviyesi">
@@ -1130,6 +1124,25 @@
           <button type="button" class="btn btn-sm btn-primary" id="btnSaveLlmConfig"><svg class="ic ic-sm"><use href="#ic-save"/></svg> Kaydet</button>
           <button type="button" class="btn btn-sm btn-success" id="btnSaveActiveLlmConfig"><svg class="ic ic-sm"><use href="#ic-check"/></svg> Aktif Olarak Kaydet</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==================== MODAL: ONAY DİYALOĞU ==================== -->
+  <div class="modal-backdrop" id="confirmDialogModal" role="dialog" aria-modal="true" aria-labelledby="confirmDialogTitle">
+    <div class="modal" style="max-width:440px;">
+      <div class="row mb-12" style="align-items:flex-start; gap:12px;">
+        <span class="section-icon danger" id="confirmDialogIcon" style="flex-shrink:0;">
+          <svg class="ic"><use href="#ic-alert"/></svg>
+        </span>
+        <div style="flex:1; min-width:0;">
+          <h3 class="card-title" id="confirmDialogTitle" style="margin:0 0 6px; font-size:16px;">Onay</h3>
+          <p class="small muted" id="confirmDialogMessage" style="margin:0; line-height:1.55; white-space:pre-line;"></p>
+        </div>
+      </div>
+      <div class="row" style="justify-content:flex-end; gap:8px; margin-top:18px;">
+        <button type="button" class="btn btn-ghost btn-sm" id="confirmDialogCancel">İptal</button>
+        <button type="button" class="btn btn-danger btn-sm" id="confirmDialogOk">Sil</button>
       </div>
     </div>
   </div>
